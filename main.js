@@ -1,0 +1,229 @@
+const { app, BrowserWindow, Tray, Menu, ipcMain, screen, powerMonitor, session, dialog } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const { chatWithLLM } = require('./llmClient');
+const { synthesizeSpeech, diagnoseAdc } = require('./ttsClient');
+
+const SETTINGS_PATH = path.join(app.getPath('userData'), 'settings.json');
+const DEFAULT_SETTINGS_PATH = path.join(__dirname, 'persona.default.json');
+
+// Fixed size, generous enough to fit the character/bubble/controls even at
+// the largest supported size setting (scaled visually via CSS transform, not
+// by resizing this window — see --char-scale in styles.css). The window's
+// bottom-right corner is what's anchored to the screen corner, so making
+// this bigger doesn't shift where the character actually sits at scale 1.
+const WINDOW_SIZE = { width: 560, height: 480 };
+
+let win = null;
+let tray = null;
+let idleTimer = null;
+let hasSentIdleNudgeSince = false;
+let savePositionTimer = null;
+
+// ---------- settings persistence ----------
+function loadSettings() {
+  try {
+    if (!fs.existsSync(SETTINGS_PATH)) {
+      const defaults = JSON.parse(fs.readFileSync(DEFAULT_SETTINGS_PATH, 'utf-8'));
+      fs.writeFileSync(SETTINGS_PATH, JSON.stringify(defaults, null, 2));
+      return defaults;
+    }
+    return JSON.parse(fs.readFileSync(SETTINGS_PATH, 'utf-8'));
+  } catch (err) {
+    console.error('설정 로드 실패, 기본값 사용:', err);
+    return JSON.parse(fs.readFileSync(DEFAULT_SETTINGS_PATH, 'utf-8'));
+  }
+}
+
+function saveSettings(next) {
+  fs.writeFileSync(SETTINGS_PATH, JSON.stringify(next, null, 2));
+  return next;
+}
+
+// ---------- window ----------
+function computeInitialPosition(settings) {
+  const { workArea } = screen.getPrimaryDisplay();
+  const hasSaved = Number.isFinite(settings.windowX) && Number.isFinite(settings.windowY);
+
+  if (hasSaved) {
+    // Clamp to the current display in case resolution/monitor setup changed
+    // since the last run, so the character can't end up off-screen.
+    const x = Math.min(
+      Math.max(settings.windowX, workArea.x),
+      workArea.x + workArea.width - WINDOW_SIZE.width
+    );
+    const y = Math.min(
+      Math.max(settings.windowY, workArea.y),
+      workArea.y + workArea.height - WINDOW_SIZE.height
+    );
+    return { x, y };
+  }
+
+  return {
+    x: workArea.x + workArea.width - WINDOW_SIZE.width - 24,
+    y: workArea.y + workArea.height - WINDOW_SIZE.height - 24,
+  };
+}
+
+function createWindow() {
+  const settings = loadSettings();
+  const { x, y } = computeInitialPosition(settings);
+
+  win = new BrowserWindow({
+    width: WINDOW_SIZE.width,
+    height: WINDOW_SIZE.height,
+    x,
+    y,
+    frame: false,
+    transparent: true,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    resizable: false,
+    hasShadow: false,
+    fullscreenable: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+
+  win.setAlwaysOnTop(true, 'screen-saver');
+  win.loadFile(path.join(__dirname, 'src', 'index.html'));
+
+  // Start fully click-through. The renderer hit-tests mouse position and
+  // toggles this off only while hovering something actually visible
+  // (character, bubble, controls, settings) — see mouse:setIgnore below.
+  win.setIgnoreMouseEvents(true, { forward: true });
+
+  win.on('move', () => {
+    clearTimeout(savePositionTimer);
+    savePositionTimer = setTimeout(() => {
+      if (!win) return;
+      const [wx, wy] = win.getPosition();
+      const current = loadSettings();
+      saveSettings({ ...current, windowX: wx, windowY: wy });
+    }, 400);
+  });
+}
+
+function createTray() {
+  tray = new Tray(path.join(__dirname, 'assets', 'tray.png'));
+  const menu = Menu.buildFromTemplate([
+    { label: '루나 보이기/숨기기', click: () => (win.isVisible() ? win.hide() : win.show()) },
+    { type: 'separator' },
+    { label: '종료', click: () => app.quit() },
+  ]);
+  tray.setToolTip('Luna Desktop Companion');
+  tray.setContextMenu(menu);
+}
+
+// ---------- microphone permission ----------
+// Frameless always-on-top windows don't reliably surface Chromium's permission
+// prompt UI, so we auto-approve mic access (needed for Web Speech STT).
+function allowMicPermission() {
+  session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
+    callback(permission === 'media');
+  });
+}
+
+// ---------- idle detection ----------
+function startIdleWatcher() {
+  idleTimer = setInterval(() => {
+    const settings = loadSettings();
+    const thresholdSec = (settings.idleThresholdMinutes || 15) * 60;
+    const idleSec = powerMonitor.getSystemIdleTime();
+
+    if (idleSec >= thresholdSec && !hasSentIdleNudgeSince) {
+      hasSentIdleNudgeSince = true;
+      win.webContents.send('idle:trigger');
+    }
+    if (idleSec < 5) {
+      hasSentIdleNudgeSince = false;
+    }
+  }, 15_000);
+}
+
+// ---------- IPC ----------
+ipcMain.handle('settings:get', () => loadSettings());
+ipcMain.handle('settings:set', (_evt, next) => saveSettings(next));
+
+ipcMain.on('mouse:setIgnore', (_evt, ignore) => {
+  if (win) win.setIgnoreMouseEvents(ignore, { forward: true });
+});
+
+// Manual JS-driven window dragging (see renderer.js). We don't rely on
+// -webkit-app-region: drag here because it conflicts with the click-through
+// setIgnoreMouseEvents toggling above — the OS never gets a chance to see
+// the drag start while the window is in click-through mode.
+ipcMain.handle('window:getPosition', () => (win ? win.getPosition() : [0, 0]));
+ipcMain.on('window:setPosition', (_evt, { x, y }) => {
+  if (win) win.setPosition(Math.round(x), Math.round(y));
+});
+
+ipcMain.handle('chat:send', async (_evt, { history, isIdleNudge }) => {
+  const settings = loadSettings();
+  try {
+    const result = await chatWithLLM({ settings, history, isIdleNudge });
+    return result; // { text, emotion }
+  } catch (err) {
+    console.error('LLM 호출 실패:', err);
+    return {
+      text: '지금은 생각 회로가 좀 꼬였나봐요... 설정에서 API 키/모델을 확인해줄래요?',
+      emotion: 'sad',
+      error: String(err && err.message ? err.message : err),
+    };
+  }
+});
+
+ipcMain.handle('tts:synthesize', async (_evt, text) => {
+  const settings = loadSettings();
+  try {
+    return await synthesizeSpeech({ text, settings }); // null => renderer should use browser TTS
+  } catch (err) {
+    console.error('TTS 호출 실패:', err);
+    return { error: String(err && err.message ? err.message : err) };
+  }
+});
+
+// Used by the "🔊 테스트" button in settings — tests the values currently
+// typed in the form, even if the user hasn't hit 저장 yet.
+ipcMain.handle('tts:test', async (_evt, { text, overrideSettings }) => {
+  const settings = { ...loadSettings(), ...overrideSettings };
+  try {
+    const result = await synthesizeSpeech({ text, settings });
+    return result || { error: '이 값으로는 브라우저 기본 음성이 사용돼요 (클라우드 호출이 필요없는 설정).' };
+  } catch (err) {
+    console.error('TTS 테스트 실패:', err);
+    return { error: String(err && err.message ? err.message : err) };
+  }
+});
+
+ipcMain.handle('dialog:pickJsonFile', async () => {
+  const result = await dialog.showOpenDialog(win, {
+    title: '서비스 계정 키 파일 선택',
+    properties: ['openFile'],
+    filters: [{ name: 'JSON 키 파일', extensions: ['json'] }],
+  });
+  if (result.canceled || result.filePaths.length === 0) return null;
+  return result.filePaths[0];
+});
+
+ipcMain.handle('tts:diagnoseAdc', async (_evt, googleServiceAccountKeyPath) => {
+  try {
+    return await diagnoseAdc({ googleServiceAccountKeyPath });
+  } catch (err) {
+    return { ok: false, error: String(err && err.message ? err.message : err) };
+  }
+});
+
+app.whenReady().then(() => {
+  allowMicPermission();
+  createWindow();
+  createTray();
+  startIdleWatcher();
+});
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit();
+});

@@ -1,0 +1,199 @@
+# 루나 — 데스크톱 AI 동반자 (말풍선 + 한국어 음성 버전)
+
+화면 구석에 캐릭터가 상주해요. 채팅창이 따로 열리지 않고, 캐릭터 머리 위로
+**말풍선**이 떴다가 몇 초 뒤 자연스럽게 사라져요. 마이크 버튼으로 **한국어 음성
+대화**도 가능하고, 캐릭터 응답은 **한국어 음성(TTS)**으로 읽어줘요.
+
+## 1. 설치 & 실행
+
+```bash
+cd desktop-companion
+npm install
+npm start
+```
+
+기존에 이미 `npm install`을 하셨더라도, 새 TTS 기능들 때문에 `msedge-tts`,
+`@google-cloud/text-to-speech`, `google-auth-library` 패키지가 추가로 필요해요.
+**`npm install`을 한 번 더 실행**해주세요.
+
+화면 오른쪽 아래에 캐릭터가 뜹니다.
+
+## 2. 사용법
+
+- **캐릭터 클릭** — 말풍선이 없을 때 클릭하면 텍스트 입력창이 나와요.
+- **🎤 마이크 버튼** — 누르면 듣기 시작(캐릭터 눈이 커지고 코어가 초록빛), 말이 끝나면
+  자동으로 인식된 텍스트를 보내요. 다시 누르면 중간에 멈출 수 있어요.
+- **⌨ 키보드 버튼** — 텍스트 입력창을 바로 띄워요.
+- **⚙ 설정 버튼** — 페르소나, API 키/로컬 모델, 목소리 켜기/속도, 음성 인식 켜기/끄기,
+  유휴 감지 시간을 조절해요.
+- 말풍선을 클릭하면 바로 사라지고(읽는 중이던 음성도 멈춰요), 아니면 텍스트 길이에
+  맞춰 몇 초 뒤 자동으로 사라져요.
+
+## 3. 목소리(TTS) 엔진 — 품질이 별로면 바꾸세요
+
+⚙ 설정의 "목소리 엔진"에서 5개 중 고를 수 있어요:
+
+| 엔진 | 품질 | 비용 | 설정 |
+|---|---|---|---|
+| **Microsoft Edge 음성** | 좋음 (Neural) | **완전 무료, 키 불필요** | 목소리 이름만 |
+| 브라우저 기본 | 낮음 (OS 내장 음성 그대로) | 무료 | 별도 키 불필요 |
+| ElevenLabs | 가장 자연스러움 | 무료 매달 1만자, 이후 유료 | API 키 + Voice ID |
+| OpenAI TTS | 자연스러움 | 유료 | API 키 + 목소리 선택 |
+| Google Cloud TTS | 한국어 특화, 좋음 | 무료 매달 100만자, 이후 유료 | API 키 + 목소리 이름 |
+
+**기본값은 Microsoft Edge 음성이에요** — 가입도 API 키도 필요 없이 바로 꽤 자연스러운
+한국어 목소리(`ko-KR-SunHiNeural` 여성 / `ko-KR-InJoonNeural` 남성)를 들을 수 있어요.
+
+⚠️ 다만 이건 Microsoft가 공식 제공하는 API가 아니라, Edge 브라우저의 "소리 내어 읽기"
+기능이 쓰는 내부 엔드포인트를 가져다 쓰는 **비공식 방식**이에요(`msedge-tts` 패키지).
+그래서:
+- 언젠가 예고 없이 막힐 수 있어요.
+- 상업적/대량 사용에는 적합하지 않아요 (개인 용도로 가볍게 쓰는 정도가 안전해요).
+- 잘 안 되면 설정에서 다른 엔진(ElevenLabs 무료 플랜이나 Google Cloud TTS 무료
+  티어)으로 바꿔주세요 — 둘 다 공식 API라 더 안정적이에요.
+
+새로 추가된 기능이라 **`npm install`을 다시 한번 실행**해야 `msedge-tts` 패키지가
+설치돼요.
+
+더 확실한 무료 옵션을 원하시면:
+- **ElevenLabs**: https://elevenlabs.io 가입 → API 키 발급 → Voice Library에서
+  마음에 드는 목소리 선택 후 Voice ID 복사해서 설정에 붙여넣기. (매달 1만자 무료)
+- **Google Cloud TTS**: Google Cloud Console에서 Text-to-Speech API 활성화 후
+  키 발급. 목소리 이름은 `ko-KR-Neural2-A`, `ko-KR-Neural2-B` 등. (매달 100만자 무료,
+  가입 시 카드 등록은 필요하지만 무료 한도 내에선 과금되지 않아요)
+
+  **조직 정책상 API 키가 막혀 있고 ADC만 허용된다면**: 설정에서 "인증 방식"을
+  "서비스 계정 (ADC)"로 바꾸세요.
+  1. GCP 콘솔 → IAM 및 관리자 → 서비스 계정에서 새 서비스 계정을 만들고
+     "Cloud Text-to-Speech User" 역할을 부여하세요.
+  2. 그 서비스 계정에서 키(JSON)를 새로 만들어 다운로드하세요.
+  3. 설정의 "찾아보기" 버튼으로 그 JSON 파일을 선택하세요.
+  4. 파일을 지정하지 않으면 시스템의 `GOOGLE_APPLICATION_CREDENTIALS` 환경변수나
+     `gcloud auth application-default login`으로 로그인된 기본 인증을 그대로 써요
+     (이미 그렇게 설정되어 있다면 파일 선택 없이도 바로 동작해요).
+
+  내부적으로 공식 `@google-cloud/text-to-speech` 클라이언트 라이브러리를 써서
+  Google이 권장하는 방식 그대로 인증해요.
+
+  ### 파일을 안 넣었는데 자동으로 안 잡힌다면
+
+  "🔍 ADC 상태 확인" 버튼을 눌러보세요 — Google 인증 라이브러리가 실제로 어디를
+  찾고 있고 뭘 찾았는지(또는 못 찾았는지) 그대로 보여줘요. 자주 있는 원인들:
+
+  - **`gcloud auth login`과 `gcloud auth application-default login`은 서로 다른
+    거예요.** 전자는 `gcloud` 명령어 도구 자체의 로그인이고, ADC 파일은 후자로만
+    만들어져요. `gcloud auth application-default login`을 실행했는지 확인하세요.
+  - **환경변수는 그 환경변수를 설정한 바로 그 터미널/셸에서 앱을 켰을 때만
+    적용돼요.** 다른 터미널 창이나 바탕화면 아이콘으로 앱을 켜면 안 보여요.
+    시스템 환경변수로 영구 등록했다면 터미널을 새로 열거나 재부팅 후 다시
+    시도해보세요.
+  - **할당량 프로젝트(quota project)가 없으면** 인증은 성공해도 실제 API 호출이
+    막힐 수 있어요. `gcloud auth application-default set-quota-project 프로젝트ID`
+    로 지정해주세요.
+  - 사용 중인 프로젝트에서 **Text-to-Speech API 자체가 활성화되어 있는지**,
+    사용 중인 계정에 **"Cloud Text-to-Speech User" 권한**이 있는지도 확인하세요.
+
+- **OpenAI TTS**: 기존에 입력한 Anthropic 키와 별개로, OpenAI API 키가 따로 필요해요.
+
+내부적으로 이 호출은 전부 **메인 프로세스**(`ttsClient.js`)에서 이뤄지기 때문에
+렌더러의 CSP 제한과 무관하게 바로 동작해요. 클라우드 TTS 호출이 실패하면(키가
+없거나 오류가 나면) 자동으로 브라우저 기본 음성으로 조용히 대체돼요.
+
+## 4. 한국어 음성 (브라우저 기본 TTS) 안내
+
+브라우저 기본을 계속 쓰신다면 `window.speechSynthesis`(Chromium 내장)를 사용해서
+별도 API 키 없이 동작해요. 다만 **운영체제에 한국어 음성이 설치되어 있어야** 해요.
+
+- **Windows 10/11**: 설정 → 시간 및 언어 → 음성 → "한국어" 음성 추가(언어팩 설치) 필요.
+- 이 경로로는 품질 개선에 한계가 있어요 — 자연스러운 목소리가 필요하면 위의
+  클라우드 TTS 엔진으로 바꾸는 걸 추천해요.
+
+## 5. 한국어 음성 인식 (STT) 안내 — 중요한 제약
+
+Web Speech API(`webkitSpeechRecognition`)를 그대로 사용해요. 이건 **Electron/Chromium
+내장 기능**이라 별도 라이브러리 설치는 필요 없지만:
+
+- **인터넷 연결이 꼭 필요**해요 (음성을 구글 서버로 보내 인식).
+- Electron은 Google Chrome이 아니라서 이 기능이 **환경에 따라 아예 안 될 수도 있어요**
+  (`network` 에러가 뜨는 경우가 흔해요). 실행해보고 마이크가 계속 실패하면:
+  1. 설정에서 "마이크 음성 인식 사용"을 끄고 텍스트 입력만 쓰거나,
+  2. 더 안정적인 대안으로 **OpenAI Whisper API**(음성 파일을 녹음해서 서버로 전송,
+     텍스트로 변환)로 교체하는 걸 추천해요 — 필요하면 다음 단계로 같이 구현해드릴게요.
+
+## 6. 캐릭터 이미지 바꾸기
+
+캐릭터는 순수 이미지 기반이에요. `assets/character/` 폴더 안의 파일을 **같은
+이름으로 덮어쓰기만 하면** 코드 수정 없이 바로 적용돼요. 지금은 색깔 원 + 글자로
+된 자리표시자 이미지가 들어있어요.
+
+| 파일명 | 언제 보이나요 |
+|---|---|
+| `calm.png` | 평온할 때 (기본 상태) |
+| `happy.png` | 기쁠 때 |
+| `excited.png` | 신났을 때 |
+| `thinking.png` | 생각 중일 때 (응답 기다리는 동안) |
+| `sad.png` | 속상할 때 |
+| `sleepy.png` | 졸릴 때 |
+| `listening.png` | 마이크로 듣고 있을 때 |
+| `talking.png` | (선택) 말하는 동안 입 벌린 프레임 — `calm.png` 등과 0.26초 간격으로 번갈아 보여줘서 간단한 입 움직임 효과를 내요. 없어도 캐릭터가 살짝 통통 튀는 효과는 그대로 남아요. |
+
+**권장 사양**: PNG 또는 SVG, 정사각형에 가까운 비율, 배경 투명. 세로가 좀 더 긴
+편(가로 96px : 세로 108px 비율)이 자연스러워요. 파일이 깨져 있거나 없으면
+자동으로 `calm.png`로 대체돼서 화면이 깨지지 않아요.
+
+몸 색과 별개로, 캐릭터 뒤에 감정 색이 은은하게 빛나는 "글로우" 효과는 이미지와
+무관하게 계속 남아있어요 (`src/styles.css`의 `.char-glow`) — 원하시면 이 부분도
+끄거나 색을 조정할 수 있어요.
+
+## 7. API 키 / 로컬 모델 설정
+
+⚙ 설정 패널에서 4가지 중 골라요:
+
+- **Claude API**: Anthropic API 키 입력 (https://console.anthropic.com)
+- **OpenAI 호환 API**: OpenAI뿐 아니라 **OpenRouter, Groq, Together, DeepSeek,
+  Perplexity, Mistral** 등 대부분의 서비스가 이 형식(OpenAI Chat Completions
+  호환)을 지원해요. 각 서비스의 Base URL과 API 키만 바꿔 끼우면 돼요. 예:
+  - OpenAI: `https://api.openai.com/v1`
+  - OpenRouter: `https://openrouter.ai/api/v1`
+  - Groq: `https://api.groq.com/openai/v1`
+- **Google Gemini**: Google AI Studio에서 발급한 API 키 입력
+- **로컬 모델(Ollama)**: [Ollama](https://ollama.com) 설치 후 `ollama pull llama3.1` 등으로
+  모델을 받고, 주소/모델명 입력
+
+설정은 `%APPDATA%/luna-desktop-companion/settings.json`(Windows 기준)에 저장돼요.
+API 키가 평문 저장되니 공용 PC에서는 주의하세요.
+
+### 목록에 없는 서비스나 자체 서버를 쓰고 싶다면
+
+보안을 위해 `src/index.html`에 요청 가능한 도메인을 미리 허용 목록(CSP)으로
+막아뒀어요. "OpenAI 호환 API"에서 목록에 없는 도메인(예: 사내 서버, 다른
+클라우드 제공자)을 Base URL로 넣으면 요청이 막힐 수 있어요. 이럴 땐
+`src/index.html` 상단의 아래 줄에 그 도메인을 추가해주세요:
+
+```html
+<meta http-equiv="Content-Security-Policy" content="... connect-src https://api.anthropic.com https://api.openai.com ... 여기에추가할도메인 ...">
+```
+
+
+## 파일 구조
+
+```
+main.js             Electron 메인 — 투명/항상위 창, 트레이, 마이크 권한 자동 허용, 유휴 감지, IPC, 창 위치 저장
+preload.js            렌더러 IPC 브리지
+llmClient.js          Anthropic / OpenAI 호환 / Google Gemini / Ollama 호출 + 감정 JSON 파싱
+ttsClient.js           Microsoft Edge(무료) / ElevenLabs / OpenAI TTS / Google Cloud TTS 음성 합성
+persona.default.json  최초 실행 시 복사되는 기본 설정 (음성/제공자 옵션 포함)
+src/index.html         캐릭터 + 말풍선 + 입력창 + 컨트롤 + 설정 모달
+src/styles.css         디자인 토큰, 무드별 글로우 색, 말풍선/입력창 스타일
+src/renderer.js         말풍선 표시, STT/TTS, 무드→이미지 매핑, 드래그, 유휴 트리거
+assets/character/       캐릭터 무드별 이미지 (여기 파일만 바꾸면 캐릭터 교체됨)
+assets/tray.png         트레이 아이콘
+```
+
+## 다음 단계 (아직 미구현)
+
+- MCP 서버 연동으로 캐릭터가 연결된 앱(노션, 슬랙 등)을 직접 다루게 하기
+- 음성 인식을 Whisper API 기반으로 교체해서 안정성 높이기
+- 컴퓨터 사용(Computer Use) 에이전트 붙여서 화면을 보고 직접 조작하게 하기
+- 캐릭터별 커스텀 일러스트/스프라이트로 교체 (지금은 순수 CSS 블롭)
+- 채팅 이전 기록 확인

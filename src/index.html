@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; font-src https://fonts.gstatic.com; media-src 'self' data: blob:; connect-src https://api.anthropic.com https://api.openai.com https://openrouter.ai https://api.groq.com https://api.together.xyz https://api.deepseek.com https://api.perplexity.ai https://api.mistral.ai https://generativelanguage.googleapis.com http://localhost:11434 http://127.0.0.1:11434;" />
+<title>Luna</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Quicksand:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" />
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+
+  <div id="app">
+
+    <!-- ===== Everything that scales together with the "캐릭터 크기" setting ===== -->
+    <div id="companionRoot">
+
+      <!-- ===== Speech bubble (appears above the character's head) ===== -->
+      <div id="bubble" class="bubble hidden">
+        <span id="bubbleText"></span>
+      </div>
+
+      <!-- ===== Live transcript while listening ===== -->
+      <div id="liveTranscript" class="live-transcript hidden"></div>
+
+      <!-- ===== Inline text input (toggled by keyboard button) ===== -->
+      <form id="inputRow" class="input-row hidden">
+        <input id="textInput" type="text" placeholder="말 걸어보기…" autocomplete="off" />
+        <button type="submit" class="mini-btn" aria-label="전송">↑</button>
+      </form>
+
+      <!-- ===== Character ===== -->
+      <button id="character" aria-label="루나" class="mood-calm">
+        <div class="char-glow"></div>
+        <img id="characterImg" class="char-image" src="../assets/character/calm.png" alt="루나" draggable="false" />
+      </button>
+
+      <!-- ===== Controls: mic / keyboard / settings ===== -->
+      <div id="controls" class="controls">
+        <button id="micBtn" class="ctrl-btn" title="음성으로 말하기">🎤</button>
+        <button id="keyboardBtn" class="ctrl-btn" title="텍스트로 입력">⌨</button>
+        <button id="settingsBtn" class="ctrl-btn" title="설정">⚙</button>
+      </div>
+
+    </div>
+
+    <!-- ===== Settings modal (not scaled — stays readable regardless of character size) ===== -->
+    <div id="settingsModal" class="modal hidden">
+      <div class="modal-card">
+        <h2>설정</h2>
+
+        <label class="field">
+          <span>페르소나 / 성격 설정</span>
+          <textarea id="personaInput" rows="5"></textarea>
+        </label>
+
+        <label class="field">
+          <span>LLM 제공자</span>
+          <select id="providerInput">
+            <option value="anthropic">Claude API (Anthropic)</option>
+            <option value="openai">OpenAI 호환 API (OpenAI / OpenRouter / Groq 등)</option>
+            <option value="google">Google Gemini</option>
+            <option value="ollama">로컬 모델 (Ollama)</option>
+          </select>
+        </label>
+
+        <div id="anthropicFields" class="field-group">
+          <label class="field">
+            <span>Anthropic API 키</span>
+            <input id="apiKeyInput" type="password" placeholder="sk-ant-..." />
+          </label>
+          <label class="field">
+            <span>모델</span>
+            <input id="anthropicModelInput" type="text" placeholder="claude-sonnet-4-6" />
+          </label>
+        </div>
+
+        <div id="openaiFields" class="field-group hidden">
+          <label class="field">
+            <span>API 키</span>
+            <input id="openaiApiKeyInput" type="password" placeholder="sk-..." />
+          </label>
+          <label class="field">
+            <span>Base URL (OpenAI 호환 엔드포인트라면 무엇이든)</span>
+            <input id="openaiBaseUrlInput" type="text" placeholder="https://api.openai.com/v1" />
+          </label>
+          <label class="field">
+            <span>모델</span>
+            <input id="openaiModelInput" type="text" placeholder="gpt-4o-mini" />
+          </label>
+          <p class="field-hint">
+            OpenRouter, Groq, Together, DeepSeek, Perplexity, Mistral 등도 Base URL과
+            그 서비스의 API 키만 바꿔서 그대로 쓸 수 있어요.
+          </p>
+        </div>
+
+        <div id="googleFields" class="field-group hidden">
+          <label class="field">
+            <span>Google API 키</span>
+            <input id="googleApiKeyInput" type="password" placeholder="AIza..." />
+          </label>
+          <label class="field">
+            <span>모델</span>
+            <input id="googleModelInput" type="text" placeholder="gemini-1.5-flash" />
+          </label>
+        </div>
+
+        <div id="ollamaFields" class="field-group hidden">
+          <label class="field">
+            <span>Ollama 주소</span>
+            <input id="ollamaUrlInput" type="text" placeholder="http://localhost:11434" />
+          </label>
+          <label class="field">
+            <span>모델</span>
+            <input id="ollamaModelInput" type="text" placeholder="llama3.1" />
+          </label>
+        </div>
+
+        <label class="field checkbox-field">
+          <input id="voiceEnabledInput" type="checkbox" />
+          <span>루나 목소리로 대답 읽어주기</span>
+        </label>
+
+        <label class="field">
+          <span>목소리 엔진</span>
+          <select id="ttsProviderInput">
+            <option value="edge">Microsoft Edge 음성 (무료, 키 필요없음)</option>
+            <option value="browser">브라우저 기본 (무료, 품질 낮음)</option>
+            <option value="elevenlabs">ElevenLabs (가장 자연스러움, 유료/무료 1만자)</option>
+            <option value="openai">OpenAI TTS (자연스러움, 유료)</option>
+            <option value="google">Google Cloud TTS (한국어 특화, 매달 100만자 무료)</option>
+          </select>
+        </label>
+
+        <div class="tts-test-row">
+          <button type="button" id="ttsTestBtn" class="ghost-btn small-btn">🔊 지금 값으로 테스트</button>
+          <span id="ttsTestStatus" class="field-hint"></span>
+        </div>
+
+        <div id="edgeFields" class="field-group hidden">
+          <label class="field">
+            <span>목소리</span>
+            <input id="edgeVoiceInput" type="text" list="edgeVoiceOptions" placeholder="ko-KR-SunHiNeural" />
+            <datalist id="edgeVoiceOptions">
+              <option value="ko-KR-SunHiNeural">SunHi (여성)</option>
+              <option value="ko-KR-InJoonNeural">InJoon (남성)</option>
+            </datalist>
+          </label>
+          <p class="field-hint">
+            비공식 방식이라(Edge 브라우저 "소리 내어 읽기"와 같은 음성을 가져다 씀)
+            예고 없이 안 될 수도 있어요. 그럴 땐 다른 엔진으로 바꿔주세요.
+          </p>
+        </div>
+
+        <div id="elevenlabsFields" class="field-group hidden">
+          <label class="field">
+            <span>ElevenLabs API 키</span>
+            <input id="elevenlabsApiKeyInput" type="password" placeholder="..." />
+          </label>
+          <label class="field">
+            <span>Voice ID (elevenlabs.io 대시보드에서 복사)</span>
+            <input id="elevenlabsVoiceIdInput" type="text" placeholder="21m00Tcm4TlvDq8ikWAM" />
+          </label>
+        </div>
+
+        <div id="openaiTtsFields" class="field-group hidden">
+          <label class="field">
+            <span>OpenAI API 키</span>
+            <input id="openaiTtsApiKeyInput" type="password" placeholder="sk-..." />
+          </label>
+          <label class="field">
+            <span>목소리</span>
+            <select id="openaiTtsVoiceInput">
+              <option value="alloy">alloy</option>
+              <option value="echo">echo</option>
+              <option value="fable">fable</option>
+              <option value="onyx">onyx</option>
+              <option value="nova">nova</option>
+              <option value="shimmer">shimmer</option>
+            </select>
+          </label>
+        </div>
+
+        <div id="googleTtsFields" class="field-group hidden">
+          <label class="field">
+            <span>인증 방식</span>
+            <select id="googleTtsAuthModeInput">
+              <option value="apikey">API 키</option>
+              <option value="adc">서비스 계정 (ADC) — 조직 정책상 API 키가 막혀있다면 이걸로</option>
+            </select>
+          </label>
+
+          <div id="googleTtsApiKeyGroup" class="field-group">
+            <label class="field">
+              <span>Google Cloud TTS API 키</span>
+              <input id="googleTtsApiKeyInput" type="password" placeholder="AIza..." />
+            </label>
+          </div>
+
+          <div id="googleTtsAdcGroup" class="field-group hidden">
+            <label class="field">
+              <span>서비스 계정 키 파일 (.json)</span>
+              <div class="file-picker-row">
+                <input id="googleServiceAccountPathInput" type="text" placeholder="비워두면 GOOGLE_APPLICATION_CREDENTIALS 등 환경변수 사용" />
+                <button type="button" id="pickServiceAccountBtn" class="ghost-btn small-btn">찾아보기</button>
+              </div>
+            </label>
+            <div class="tts-test-row">
+              <button type="button" id="adcDiagnoseBtn" class="ghost-btn small-btn">🔍 ADC 상태 확인</button>
+            </div>
+            <p id="adcDiagnoseResult" class="field-hint"></p>
+            <p class="field-hint">
+              GCP 콘솔 → IAM 및 관리자 → 서비스 계정에서 "Cloud Text-to-Speech User" 권한을
+              가진 계정을 만들고, 키(JSON)를 새로 발급받아 다운로드한 파일을 선택하세요.
+              비워두면 시스템의 <code>GOOGLE_APPLICATION_CREDENTIALS</code> 환경변수나
+              <code>gcloud auth application-default login</code>으로 설정된 기본 인증을 써요.
+            </p>
+          </div>
+
+          <label class="field">
+            <span>목소리 (한국어 Neural2 계열 추천)</span>
+            <input id="googleTtsVoiceInput" type="text" placeholder="ko-KR-Neural2-A" />
+          </label>
+        </div>
+
+        <label class="field">
+          <span>목소리 속도 (0.5 ~ 2.0, 브라우저 기본에만 적용)</span>
+          <input id="voiceRateInput" type="number" min="0.5" max="2" step="0.1" />
+        </label>
+
+        <label class="field checkbox-field">
+          <input id="sttEnabledInput" type="checkbox" />
+          <span>마이크 음성 인식 사용 (인터넷 필요, 환경에 따라 미지원)</span>
+        </label>
+
+        <label class="field">
+          <span>루나 크기: <span id="sizeValueLabel">100%</span></span>
+          <input id="characterScaleInput" type="range" min="0.5" max="1.8" step="0.1" />
+        </label>
+
+        <label class="field">
+          <span>유휴 상태 몇 분 뒤 먼저 말 걸까요?</span>
+          <input id="idleMinutesInput" type="number" min="1" max="120" />
+        </label>
+
+        <div class="modal-buttons">
+          <button id="saveSettingsBtn" class="primary-btn">저장</button>
+          <button id="closeSettingsBtn" class="ghost-btn">닫기</button>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <script src="renderer.js"></script>
+</body>
+</html>

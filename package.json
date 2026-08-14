@@ -1,0 +1,19 @@
+{
+  "name": "luna-desktop-companion",
+  "version": "0.1.0",
+  "description": "데스크톱에 상주하는 AI 캐릭터 비서 (1단계: 캐릭터 UI + 채팅 + 페르소나 + 감정 표현)",
+  "main": "main.js",
+  "author": "you",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "^43.4.0"
+  },
+  "dependencies": {
+    "@google-cloud/text-to-speech": "^7.0.0",
+    "google-auth-library": "^11.0.2",
+    "msedge-tts": "^2.0.7"
+  }
+}

@@ -1,0 +1,16 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('luna', {
+  getSettings: () => ipcRenderer.invoke('settings:get'),
+  setSettings: (next) => ipcRenderer.invoke('settings:set', next),
+  sendChat: (history, isIdleNudge = false) =>
+    ipcRenderer.invoke('chat:send', { history, isIdleNudge }),
+  onIdleTrigger: (callback) => ipcRenderer.on('idle:trigger', callback),
+  setIgnoreMouse: (ignore) => ipcRenderer.send('mouse:setIgnore', ignore),
+  getWindowPosition: () => ipcRenderer.invoke('window:getPosition'),
+  moveWindowTo: (x, y) => ipcRenderer.send('window:setPosition', { x, y }),
+  synthesizeSpeech: (text) => ipcRenderer.invoke('tts:synthesize', text),
+  testTts: (text, overrideSettings) => ipcRenderer.invoke('tts:test', { text, overrideSettings }),
+  pickJsonFile: () => ipcRenderer.invoke('dialog:pickJsonFile'),
+  diagnoseAdc: (keyPath) => ipcRenderer.invoke('tts:diagnoseAdc', keyPath),
+});
