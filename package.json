@@ -1,19 +1,57 @@
 {
   "name": "luna-desktop-companion",
   "version": "0.1.0",
-  "description": "데스크톱에 상주하는 AI 캐릭터 비서 (1단계: 캐릭터 UI + 채팅 + 페르소나 + 감정 표현)",
+  "description": "데스크톱에 상주하는 AI 캐릭터 비서",
   "main": "main.js",
   "author": "you",
   "license": "MIT",
   "scripts": {
-    "start": "electron ."
+    "start": "electron .",
+    "dist": "electron-builder",
+    "pack": "electron-builder --dir"
   },
   "devDependencies": {
-    "electron": "^43.4.0"
+    "electron": "^31.0.0",
+    "electron-builder": "^26.15.3"
   },
   "dependencies": {
+    "msedge-tts": "^2.0.7",
     "@google-cloud/text-to-speech": "^7.0.0",
-    "google-auth-library": "^11.0.2",
-    "msedge-tts": "^2.0.7"
+    "google-auth-library": "^11.0.2"
+  },
+  "build": {
+    "appId": "com.luna.desktop-companion",
+    "productName": "루나",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "llmClient.js",
+      "ttsClient.js",
+      "persona.default.json",
+      "src/**/*",
+      "assets/**/*",
+      "!node_modules/**/*.md",
+      "!node_modules/**/*.map"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "루나"
+    }
   }
 }

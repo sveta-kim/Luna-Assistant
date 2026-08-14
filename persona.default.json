@@ -13,6 +13,7 @@
   "ollamaModel": "llama3.1",
   "idleThresholdMinutes": 15,
   "characterScale": 1.0,
+  "autoStartOnLogin": false,
   "voiceEnabled": true,
   "voiceRate": 1.0,
   "sttEnabled": true,

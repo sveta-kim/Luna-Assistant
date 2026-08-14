@@ -6,6 +6,8 @@ const { synthesizeSpeech, diagnoseAdc } = require('./ttsClient');
 
 const SETTINGS_PATH = path.join(app.getPath('userData'), 'settings.json');
 const DEFAULT_SETTINGS_PATH = path.join(__dirname, 'persona.default.json');
+const HISTORY_PATH = path.join(app.getPath('userData'), 'history.json');
+const HISTORY_LIMIT = 300; // keep the file small; oldest entries drop off
 
 // Fixed size, generous enough to fit the character/bubble/controls even at
 // the largest supported size setting (scaled visually via CSS transform, not
@@ -37,7 +39,43 @@ function loadSettings() {
 
 function saveSettings(next) {
   fs.writeFileSync(SETTINGS_PATH, JSON.stringify(next, null, 2));
+  applyAutoStart(next);
   return next;
+}
+
+// Only meaningfully supported on Windows/macOS; wrapped defensively so it's
+// a no-op rather than a crash anywhere else (e.g. dev on Linux).
+function applyAutoStart(settings) {
+  try {
+    app.setLoginItemSettings({
+      openAtLogin: !!settings.autoStartOnLogin,
+      path: process.execPath,
+    });
+  } catch (err) {
+    console.error('자동 시작 설정 실패:', err);
+  }
+}
+
+// ---------- conversation history persistence ----------
+function loadHistory() {
+  try {
+    if (!fs.existsSync(HISTORY_PATH)) return [];
+    return JSON.parse(fs.readFileSync(HISTORY_PATH, 'utf-8'));
+  } catch (err) {
+    console.error('대화 이력 로드 실패:', err);
+    return [];
+  }
+}
+
+function appendHistory(entries) {
+  const current = loadHistory();
+  const next = [...current, ...entries].slice(-HISTORY_LIMIT);
+  fs.writeFileSync(HISTORY_PATH, JSON.stringify(next, null, 2));
+  return next;
+}
+
+function clearHistory() {
+  fs.writeFileSync(HISTORY_PATH, JSON.stringify([], null, 2));
 }
 
 // ---------- window ----------
@@ -81,6 +119,7 @@ function createWindow() {
     resizable: false,
     hasShadow: false,
     fullscreenable: false,
+    icon: path.join(__dirname, 'build', 'icon-source.png'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -147,6 +186,13 @@ function startIdleWatcher() {
 // ---------- IPC ----------
 ipcMain.handle('settings:get', () => loadSettings());
 ipcMain.handle('settings:set', (_evt, next) => saveSettings(next));
+
+ipcMain.handle('history:get', () => loadHistory());
+ipcMain.handle('history:append', (_evt, entries) => appendHistory(entries));
+ipcMain.handle('history:clear', () => {
+  clearHistory();
+  return [];
+});
 
 ipcMain.on('mouse:setIgnore', (_evt, ignore) => {
   if (win) win.setIgnoreMouseEvents(ignore, { forward: true });
@@ -222,6 +268,7 @@ app.whenReady().then(() => {
   createWindow();
   createTray();
   startIdleWatcher();
+  applyAutoStart(loadSettings());
 });
 
 app.on('window-all-closed', () => {

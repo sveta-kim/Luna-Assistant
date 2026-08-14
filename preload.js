@@ -13,4 +13,7 @@ contextBridge.exposeInMainWorld('luna', {
   testTts: (text, overrideSettings) => ipcRenderer.invoke('tts:test', { text, overrideSettings }),
   pickJsonFile: () => ipcRenderer.invoke('dialog:pickJsonFile'),
   diagnoseAdc: (keyPath) => ipcRenderer.invoke('tts:diagnoseAdc', keyPath),
+  getHistory: () => ipcRenderer.invoke('history:get'),
+  appendHistory: (entries) => ipcRenderer.invoke('history:append', entries),
+  clearHistory: () => ipcRenderer.invoke('history:clear'),
 });

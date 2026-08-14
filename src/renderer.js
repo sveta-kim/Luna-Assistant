@@ -23,6 +23,11 @@ const el = {
   characterImg: document.getElementById('characterImg'),
   bubble: document.getElementById('bubble'),
   bubbleText: document.getElementById('bubbleText'),
+  historyBtn: document.getElementById('historyBtn'),
+  historyModal: document.getElementById('historyModal'),
+  historyList: document.getElementById('historyList'),
+  clearHistoryBtn: document.getElementById('clearHistoryBtn'),
+  closeHistoryBtn: document.getElementById('closeHistoryBtn'),
   liveTranscript: document.getElementById('liveTranscript'),
   inputRow: document.getElementById('inputRow'),
   textInput: document.getElementById('textInput'),
@@ -71,6 +76,7 @@ const el = {
   characterScaleInput: document.getElementById('characterScaleInput'),
   sizeValueLabel: document.getElementById('sizeValueLabel'),
   idleMinutesInput: document.getElementById('idleMinutesInput'),
+  autoStartInput: document.getElementById('autoStartInput'),
   saveSettingsBtn: document.getElementById('saveSettingsBtn'),
   closeSettingsBtn: document.getElementById('closeSettingsBtn'),
 };
@@ -164,19 +170,31 @@ function setMood(mood) {
 
 // ---------------- speech bubble ----------------
 
-function showBubble(text) {
+function showBubble(text, { autoHideMs } = {}) {
   clearTimeout(bubbleTimer);
   hideInputRow();
   hideLiveTranscript();
   el.bubbleText.textContent = text;
   el.bubble.classList.remove('hidden');
-  const readMs = Math.min(10000, Math.max(3000, text.length * 90));
-  bubbleTimer = setTimeout(hideBubble, readMs);
+  // If autoHideMs is given (used when voice is on), it's just a generous
+  // safety net in case speech never fires an end/error event at all — the
+  // real close timing comes from scheduleBubbleHideAfterSpeech below, once
+  // speech actually finishes. Previously this was capped at 10s regardless
+  // of voice, which cut the bubble off mid-sentence on longer replies.
+  const fallback = autoHideMs ?? Math.min(20000, Math.max(6000, text.length * 180));
+  bubbleTimer = setTimeout(hideBubble, fallback);
 }
 
 function hideBubble() {
   el.bubble.classList.add('hidden');
   clearTimeout(bubbleTimer);
+}
+
+// Called once speech (cloud audio or browser TTS) actually finishes, so the
+// bubble stays up for the full read instead of an estimated duration.
+function scheduleBubbleHideAfterSpeech() {
+  clearTimeout(bubbleTimer);
+  bubbleTimer = setTimeout(hideBubble, 2000);
 }
 
 el.bubble.addEventListener('click', () => {
@@ -226,6 +244,55 @@ el.inputRow.addEventListener('submit', async (e) => {
   await sendUserMessage(text);
 });
 
+// ---------------- conversation history ----------------
+
+function formatTimestamp(ts) {
+  try {
+    return new Date(ts).toLocaleString('ko-KR', {
+      month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
+    });
+  } catch {
+    return '';
+  }
+}
+
+async function openHistoryPanel() {
+  el.historyList.innerHTML = '<p class="history-empty">불러오는 중…</p>';
+  el.historyModal.classList.remove('hidden');
+  const entries = await window.luna.getHistory();
+  renderHistory(entries);
+}
+
+function renderHistory(entries) {
+  el.historyList.innerHTML = '';
+  if (!entries || entries.length === 0) {
+    el.historyList.innerHTML = '<p class="history-empty">아직 대화 이력이 없어요.</p>';
+    return;
+  }
+  for (const entry of entries) {
+    const div = document.createElement('div');
+    div.className = `history-entry ${entry.role === 'user' ? 'user' : 'assistant'}`;
+    const textSpan = document.createElement('span');
+    textSpan.textContent = entry.content;
+    div.appendChild(textSpan);
+    if (entry.ts) {
+      const time = document.createElement('span');
+      time.className = 'history-timestamp';
+      time.textContent = formatTimestamp(entry.ts);
+      div.appendChild(time);
+    }
+    el.historyList.appendChild(div);
+  }
+  el.historyList.scrollTop = el.historyList.scrollHeight;
+}
+
+el.historyBtn.addEventListener('click', openHistoryPanel);
+el.closeHistoryBtn.addEventListener('click', () => el.historyModal.classList.add('hidden'));
+el.clearHistoryBtn.addEventListener('click', async () => {
+  const cleared = await window.luna.clearHistory();
+  renderHistory(cleared);
+});
+
 // ---------------- text-to-speech ----------------
 
 function loadKoreanVoice() {
@@ -235,38 +302,44 @@ function loadKoreanVoice() {
 window.speechSynthesis.onvoiceschanged = loadKoreanVoice;
 loadKoreanVoice();
 
-function speak(text) {
+function speak(text, { onEnd } = {}) {
   if (!settings.voiceEnabled) return;
 
   if (!settings.ttsProvider || settings.ttsProvider === 'browser') {
-    speakWithBrowser(text);
+    speakWithBrowser(text, { onEnd });
     return;
   }
 
   window.luna.synthesizeSpeech(text).then((result) => {
     if (!result || result.error || !result.audioBase64) {
       console.warn('클라우드 TTS 실패, 브라우저 음성으로 대체:', result && result.error);
-      speakWithBrowser(text);
+      speakWithBrowser(text, { onEnd });
       return;
     }
-    playAudioBase64(result.audioBase64, result.mimeType);
+    playAudioBase64(result.audioBase64, result.mimeType, { onEnd });
   });
 }
 
-function speakWithBrowser(text) {
+function speakWithBrowser(text, { onEnd } = {}) {
   window.speechSynthesis.cancel();
   const utter = new SpeechSynthesisUtterance(text);
   utter.lang = 'ko-KR';
   if (koreanVoice) utter.voice = koreanVoice;
   utter.rate = settings.voiceRate || 1.0;
   utter.onstart = () => startTalkingAnimation();
-  utter.onend = () => stopTalkingAnimation();
-  utter.onerror = () => stopTalkingAnimation();
+  utter.onend = () => {
+    stopTalkingAnimation();
+    if (onEnd) onEnd();
+  };
+  utter.onerror = () => {
+    stopTalkingAnimation();
+    if (onEnd) onEnd();
+  };
   window.speechSynthesis.speak(utter);
 }
 
 let currentAudio = null;
-function playAudioBase64(base64, mimeType, { onError, onPlay } = {}) {
+function playAudioBase64(base64, mimeType, { onError, onPlay, onEnd } = {}) {
   if (currentAudio) {
     currentAudio.pause();
     currentAudio = null;
@@ -277,17 +350,22 @@ function playAudioBase64(base64, mimeType, { onError, onPlay } = {}) {
     startTalkingAnimation();
     if (onPlay) onPlay();
   };
-  audio.onended = () => stopTalkingAnimation();
+  audio.onended = () => {
+    stopTalkingAnimation();
+    if (onEnd) onEnd();
+  };
   audio.onerror = () => {
     stopTalkingAnimation();
     const detail = audio.error ? `code ${audio.error.code}` : '알 수 없는 오류';
     console.error('오디오 재생 실패:', detail);
     if (onError) onError(detail);
+    if (onEnd) onEnd();
   };
   audio.play().catch((err) => {
     console.error('오디오 재생 실패:', err);
     stopTalkingAnimation();
     if (onError) onError(err.message);
+    if (onEnd) onEnd();
   });
 }
 
@@ -402,18 +480,23 @@ async function sendUserMessage(text) {
   showBubble('…');
   const result = await window.luna.sendChat(history, false);
   history.push({ role: 'assistant', content: result.text });
+  window.luna.appendHistory([
+    { role: 'user', content: text, ts: Date.now() },
+    { role: 'assistant', content: result.text, ts: Date.now() },
+  ]);
   setMood(result.emotion);
-  showBubble(result.text);
-  speak(result.text);
+  showBubble(result.text, { autoHideMs: settings.voiceEnabled ? 60000 : undefined });
+  speak(result.text, { onEnd: scheduleBubbleHideAfterSpeech });
 }
 
 window.luna.onIdleTrigger(async () => {
   setMood('thinking');
   const result = await window.luna.sendChat(history, true);
   history.push({ role: 'assistant', content: result.text });
+  window.luna.appendHistory([{ role: 'assistant', content: result.text, ts: Date.now() }]);
   setMood(result.emotion);
-  showBubble(result.text);
-  speak(result.text);
+  showBubble(result.text, { autoHideMs: settings.voiceEnabled ? 60000 : undefined });
+  speak(result.text, { onEnd: scheduleBubbleHideAfterSpeech });
 });
 
 // ---------------- settings modal ----------------
@@ -446,6 +529,7 @@ function fillSettingsForm() {
   el.characterScaleInput.value = settings.characterScale || 1.0;
   updateSizeLabel();
   el.idleMinutesInput.value = settings.idleThresholdMinutes || 15;
+  el.autoStartInput.checked = settings.autoStartOnLogin === true;
   toggleProviderFields();
   toggleTtsProviderFields();
   toggleGoogleTtsAuthFields();
@@ -549,6 +633,7 @@ function collectFormSettings() {
     sttEnabled: el.sttEnabledInput.checked,
     characterScale: Number(el.characterScaleInput.value) || 1.0,
     idleThresholdMinutes: Number(el.idleMinutesInput.value) || 15,
+    autoStartOnLogin: el.autoStartInput.checked,
   };
 }
 

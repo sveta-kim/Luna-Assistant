@@ -34,13 +34,28 @@
         <img id="characterImg" class="char-image" src="../assets/character/calm.png" alt="루나" draggable="false" />
       </button>
 
-      <!-- ===== Controls: mic / keyboard / settings ===== -->
+      <!-- ===== Controls: mic / keyboard / history / settings ===== -->
       <div id="controls" class="controls">
         <button id="micBtn" class="ctrl-btn" title="음성으로 말하기">🎤</button>
         <button id="keyboardBtn" class="ctrl-btn" title="텍스트로 입력">⌨</button>
+        <button id="historyBtn" class="ctrl-btn" title="대화 이력">📜</button>
         <button id="settingsBtn" class="ctrl-btn" title="설정">⚙</button>
       </div>
 
+    </div>
+
+    <!-- ===== Conversation history (not scaled) ===== -->
+    <div id="historyModal" class="modal hidden">
+      <div class="modal-card history-card">
+        <div class="history-header">
+          <h2>대화 이력</h2>
+          <button type="button" id="clearHistoryBtn" class="ghost-btn small-btn">전체 삭제</button>
+        </div>
+        <div id="historyList" class="history-list"></div>
+        <div class="modal-buttons">
+          <button id="closeHistoryBtn" class="ghost-btn">닫기</button>
+        </div>
+      </div>
     </div>
 
     <!-- ===== Settings modal (not scaled — stays readable regardless of character size) ===== -->
@@ -240,6 +255,11 @@
         <label class="field">
           <span>유휴 상태 몇 분 뒤 먼저 말 걸까요?</span>
           <input id="idleMinutesInput" type="number" min="1" max="120" />
+        </label>
+
+        <label class="field checkbox-field">
+          <input id="autoStartInput" type="checkbox" />
+          <span>컴퓨터 켤 때 자동 실행 (설치된 앱에서만 동작해요)</span>
         </label>
 
         <div class="modal-buttons">
