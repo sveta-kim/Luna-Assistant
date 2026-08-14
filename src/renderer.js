@@ -76,6 +76,17 @@ const el = {
   voiceVolumeInput: document.getElementById('voiceVolumeInput'),
   voiceVolumeValueLabel: document.getElementById('voiceVolumeValueLabel'),
   sttEnabledInput: document.getElementById('sttEnabledInput'),
+  sttProviderInput: document.getElementById('sttProviderInput'),
+  sttOpenaiFields: document.getElementById('sttOpenaiFields'),
+  sttOpenaiApiKeyInput: document.getElementById('sttOpenaiApiKeyInput'),
+  sttBrowserFields: document.getElementById('sttBrowserFields'),
+  speechGoogleApiKeyInput: document.getElementById('speechGoogleApiKeyInput'),
+  sttLocalFields: document.getElementById('sttLocalFields'),
+  localSttDownloadBtn: document.getElementById('localSttDownloadBtn'),
+  localSttDownloadStatus: document.getElementById('localSttDownloadStatus'),
+  micDeviceInput: document.getElementById('micDeviceInput'),
+  micTestBtn: document.getElementById('micTestBtn'),
+  micTestResult: document.getElementById('micTestResult'),
   characterScaleInput: document.getElementById('characterScaleInput'),
   sizeValueLabel: document.getElementById('sizeValueLabel'),
   idleMinutesInput: document.getElementById('idleMinutesInput'),
@@ -237,10 +248,6 @@ function hideInputRow() {
 el.keyboardBtn.addEventListener('click', () => {
   if (el.inputRow.classList.contains('hidden')) showInputRow();
   else hideInputRow();
-});
-
-el.textInput.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') hideInputRow();
 });
 
 el.inputRow.addEventListener('submit', async (e) => {
@@ -408,6 +415,14 @@ function stopTalkingAnimation() {
 })();
 
 // ---------------- speech-to-text ----------------
+// Two engines (settings.sttProvider):
+//  - "browser": Chromium's built-in Web Speech API. Free, but its cloud
+//    backend needs a Google API key baked into the Chromium build that stock
+//    Electron doesn't ship — in a lot of environments this just fails with a
+//    "network" error, which isn't a mic problem at all. It also always uses
+//    the OS default input device; there's no API to pick another one.
+//  - "openai": records via getUserMedia/MediaRecorder (so a specific mic can
+//    be selected) and sends the clip to OpenAI's Whisper API for transcription.
 
 function setupRecognition() {
   const SpeechRecognitionImpl = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -440,11 +455,16 @@ function setupRecognition() {
 
   rec.onerror = (event) => {
     stopRecordingUI();
-    showBubble(
-      event.error === 'not-allowed'
-        ? '마이크 권한이 막혀 있나봐. 시스템 설정에서 허용해줄래?'
-        : '음성이 잘 안 들렸어. 다시 말해줄래? (텍스트로도 말할 수 있어)'
-    );
+    if (event.error === 'not-allowed') {
+      showBubble('마이크 권한이 막혀 있나봐. 시스템 설정에서 허용해줄래?');
+    } else if (event.error === 'network') {
+      showBubble(
+        '브라우저 내장 음성 인식이 서버에 연결하지 못했어. 이 앱 환경에서 흔한 문제야 — ' +
+        '⚙ 설정에서 STT 엔진을 "OpenAI Whisper API"로 바꿔보거나 텍스트로 말해줄래?'
+      );
+    } else {
+      showBubble('음성이 잘 안 들렸어. 다시 말해줄래? (텍스트로도 말할 수 있어)');
+    }
   };
 
   rec.onend = () => {
@@ -461,11 +481,232 @@ function stopRecordingUI() {
   setMood('calm');
 }
 
+// ---- OpenAI Whisper recording path ----
+let mediaRecorder = null;
+let mediaStream = null;
+let recordedChunks = [];
+
+async function startWhisperRecording() {
+  const deviceId = settings.micDeviceId || undefined;
+  mediaStream = await navigator.mediaDevices.getUserMedia({
+    audio: deviceId ? { deviceId: { exact: deviceId } } : true,
+  });
+  recordedChunks = [];
+  mediaRecorder = new MediaRecorder(mediaStream);
+  mediaRecorder.ondataavailable = (e) => {
+    if (e.data.size > 0) recordedChunks.push(e.data);
+  };
+  mediaRecorder.start();
+  isRecording = true;
+  el.micBtn.classList.add('recording');
+  setMood('listening');
+  showLiveTranscript('듣고 있어요… (다시 누르면 보내기)');
+}
+
+function stopWhisperRecording() {
+  return new Promise((resolve) => {
+    mediaRecorder.onstop = () => {
+      mediaStream.getTracks().forEach((t) => t.stop());
+      resolve(new Blob(recordedChunks, { type: mediaRecorder.mimeType || 'audio/webm' }));
+    };
+    mediaRecorder.stop();
+  });
+}
+
+async function blobToBase64(blob) {
+  const buffer = await blob.arrayBuffer();
+  let binary = '';
+  const bytes = new Uint8Array(buffer);
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary);
+}
+
+async function handleWhisperMicClick() {
+  if (isRecording) {
+    stopRecordingUI();
+    setMood('thinking');
+    showBubble('…');
+    try {
+      const blob = await stopWhisperRecording();
+      const base64 = await blobToBase64(blob);
+      const result = await window.luna.transcribeAudio(base64, blob.type);
+      if (result && result.error) {
+        showBubble(`음성 인식 실패: ${result.error}`);
+        setMood('sad');
+        return;
+      }
+      const text = (result && result.text) || '';
+      if (text.trim()) {
+        sendUserMessage(text.trim());
+      } else {
+        showBubble('아무 말도 못 들었어. 다시 말해줄래?');
+        setMood('calm');
+      }
+    } catch (err) {
+      console.error('Whisper STT 실패:', err);
+      showBubble('음성 인식 중 오류가 났어. 다시 시도해줄래?');
+      setMood('sad');
+    }
+    return;
+  }
+
+  try {
+    await startWhisperRecording();
+  } catch (err) {
+    console.error('마이크 열기 실패:', err);
+    showBubble('마이크를 열 수 없어. 장치가 연결되어 있는지, 권한이 허용되어 있는지 확인해줄래?');
+  }
+}
+
+// ---- Local Vosk recording path ----
+// Records raw PCM directly via the Web Audio API instead of MediaRecorder —
+// Vosk needs 16-bit PCM, and going through webm/opus (like the Whisper path
+// above) would mean transcoding it back out again, which would need
+// bundling ffmpeg. Capturing PCM straight from the mic sidesteps that.
+let pcmAudioCtx = null;
+let pcmSource = null;
+let pcmProcessor = null;
+let pcmSilentGain = null;
+let pcmStream = null;
+let pcmChunks = [];
+
+// True only while the local-STT flow is actively transcribing (which may
+// include a first-time model download) — used to decide whether to reflect
+// download progress in the live-transcript bubble as well as the settings
+// panel's status line.
+let localModelDownloading = false;
+
+window.luna.onLocalSttProgress(({ receivedBytes, totalBytes }) => {
+  const mb = (n) => Math.round(n / 1024 / 1024);
+  const text = totalBytes
+    ? `한국어 모델 다운로드 중… ${Math.round((receivedBytes / totalBytes) * 100)}% (${mb(receivedBytes)}MB / ${mb(totalBytes)}MB)`
+    : '한국어 모델 다운로드 중…';
+  if (el.localSttDownloadStatus) el.localSttDownloadStatus.textContent = text;
+  if (localModelDownloading) showLiveTranscript(text);
+});
+
+async function startPcmRecording() {
+  const deviceId = settings.micDeviceId || undefined;
+  pcmStream = await navigator.mediaDevices.getUserMedia({
+    audio: deviceId ? { deviceId: { exact: deviceId } } : true,
+  });
+  pcmAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  // Chromium can hand back a context in "suspended" state even from inside a
+  // click handler — if so, onaudioprocess never fires at all and every
+  // recording comes out as zero captured samples (which is exactly "아무
+  // 말도 안 들렸어" for every attempt, not just quiet/unclear speech).
+  if (pcmAudioCtx.state === 'suspended') await pcmAudioCtx.resume();
+  pcmSource = pcmAudioCtx.createMediaStreamSource(pcmStream);
+  pcmProcessor = pcmAudioCtx.createScriptProcessor(4096, 1, 1);
+  pcmChunks = [];
+  pcmProcessor.onaudioprocess = (e) => {
+    const input = e.inputBuffer.getChannelData(0);
+    const pcm16 = new Int16Array(input.length);
+    for (let i = 0; i < input.length; i++) {
+      const s = Math.max(-1, Math.min(1, input[i]));
+      pcm16[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+    }
+    pcmChunks.push(pcm16);
+  };
+  // ScriptProcessorNode only fires onaudioprocess while it's wired into a
+  // graph that reaches the destination — route through a silent gain node
+  // so the mic doesn't also get played back out loud (echo/feedback).
+  pcmSilentGain = pcmAudioCtx.createGain();
+  pcmSilentGain.gain.value = 0;
+  pcmSource.connect(pcmProcessor);
+  pcmProcessor.connect(pcmSilentGain);
+  pcmSilentGain.connect(pcmAudioCtx.destination);
+
+  isRecording = true;
+  el.micBtn.classList.add('recording');
+  setMood('listening');
+  showLiveTranscript('듣고 있어요… (다시 누르면 보내기)');
+}
+
+function stopPcmRecording() {
+  pcmProcessor.disconnect();
+  pcmSource.disconnect();
+  pcmSilentGain.disconnect();
+  pcmStream.getTracks().forEach((t) => t.stop());
+  const sampleRate = pcmAudioCtx.sampleRate;
+  pcmAudioCtx.close();
+
+  const totalLength = pcmChunks.reduce((sum, c) => sum + c.length, 0);
+  const merged = new Int16Array(totalLength);
+  let offset = 0;
+  for (const chunk of pcmChunks) {
+    merged.set(chunk, offset);
+    offset += chunk.length;
+  }
+
+  let binary = '';
+  const bytes = new Uint8Array(merged.buffer);
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  const durationSec = sampleRate ? totalLength / sampleRate : 0;
+  console.log(`[로컬 STT] 캡처된 오디오: ${totalLength} 샘플 @ ${sampleRate}Hz (${durationSec.toFixed(2)}초)`);
+  return { base64: btoa(binary), sampleRate, durationSec };
+}
+
+async function handleLocalSttMicClick() {
+  if (isRecording) {
+    stopRecordingUI();
+    const { base64, sampleRate, durationSec } = stopPcmRecording();
+    if (durationSec < 0.3) {
+      // Zero (or near-zero) captured samples means the capture pipeline
+      // itself never ran — not that speech was too quiet/unclear to
+      // recognize. Distinguishing this saves a round trip to the model.
+      showBubble('마이크에서 소리가 전혀 안 잡혔어. 마이크 장치나 권한을 확인해줄래?');
+      setMood('sad');
+      return;
+    }
+    setMood('thinking');
+    showLiveTranscript('처리 중…');
+    localModelDownloading = true;
+    try {
+      const result = await window.luna.transcribeAudioLocal(base64, sampleRate);
+      const text = (result && result.text) || '';
+      if (result && result.error) {
+        showBubble(`로컬 음성 인식 실패: ${result.error}`);
+        setMood('sad');
+      } else if (text.trim()) {
+        sendUserMessage(text.trim());
+      } else {
+        showBubble('아무 말도 못 들었어. 다시 말해줄래?');
+        setMood('calm');
+      }
+    } catch (err) {
+      console.error('로컬 STT 실패:', err);
+      showBubble('음성 인식 중 오류가 났어. 다시 시도해줄래?');
+      setMood('sad');
+    } finally {
+      localModelDownloading = false;
+    }
+    return;
+  }
+
+  try {
+    await startPcmRecording();
+  } catch (err) {
+    console.error('마이크 열기 실패:', err);
+    showBubble('마이크를 열 수 없어. 장치가 연결되어 있는지, 권한이 허용되어 있는지 확인해줄래?');
+  }
+}
+
 el.micBtn.addEventListener('click', () => {
   if (!settings.sttEnabled) {
     showBubble('설정에서 음성 인식이 꺼져 있어. ⚙에서 켜줄 수 있어!');
     return;
   }
+
+  if (settings.sttProvider === 'openai') {
+    handleWhisperMicClick();
+    return;
+  }
+  if (settings.sttProvider === 'local') {
+    handleLocalSttMicClick();
+    return;
+  }
+
   if (!recognition) recognition = setupRecognition();
   if (!recognition) {
     showBubble('이 환경에서는 음성 인식이 지원되지 않아. 텍스트로 말해줄래?');
@@ -555,6 +796,11 @@ function fillSettingsForm() {
   el.voiceVolumeInput.value = settings.voiceVolume ?? 1.0;
   updateVolumeLabel();
   el.sttEnabledInput.checked = settings.sttEnabled !== false;
+  el.sttProviderInput.value = settings.sttProvider || 'browser';
+  el.sttOpenaiApiKeyInput.value = settings.sttOpenaiApiKey || '';
+  el.speechGoogleApiKeyInput.value = settings.speechGoogleApiKey || '';
+  el.localSttDownloadStatus.textContent = '';
+  toggleSttProviderFields();
   el.characterScaleInput.value = settings.characterScale || 1.0;
   updateSizeLabel();
   el.idleMinutesInput.value = settings.idleThresholdMinutes || 15;
@@ -658,6 +904,84 @@ function toggleTtsProviderFields() {
 }
 el.ttsProviderInput.addEventListener('change', toggleTtsProviderFields);
 
+function toggleSttProviderFields() {
+  const provider = el.sttProviderInput.value;
+  el.sttOpenaiFields.classList.toggle('hidden', provider !== 'openai');
+  el.sttBrowserFields.classList.toggle('hidden', provider !== 'browser');
+  el.sttLocalFields.classList.toggle('hidden', provider !== 'local');
+}
+el.sttProviderInput.addEventListener('change', toggleSttProviderFields);
+
+el.localSttDownloadBtn.addEventListener('click', async () => {
+  el.localSttDownloadStatus.textContent = '확인 중…';
+  el.localSttDownloadBtn.disabled = true;
+  const result = await window.luna.ensureLocalSttModel();
+  el.localSttDownloadBtn.disabled = false;
+  el.localSttDownloadStatus.textContent =
+    result && result.error ? `❌ 실패: ${result.error}` : '✅ 준비 완료! 이제 바로 인식할 수 있어요.';
+});
+
+// Device labels are only populated once a getUserMedia grant has actually
+// happened in this session (not just once main.js's permission handler is
+// set to auto-allow) — so this opens+immediately-closes the mic once to
+// unlock them before listing.
+async function loadMicDevices() {
+  try {
+    const tempStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    tempStream.getTracks().forEach((t) => t.stop());
+  } catch {
+    // no mic, or permission denied — list will just show the default option
+  }
+
+  let mics = [];
+  try {
+    mics = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput');
+  } catch {
+    mics = [];
+  }
+
+  el.micDeviceInput.innerHTML = '';
+  const defaultOpt = document.createElement('option');
+  defaultOpt.value = '';
+  defaultOpt.textContent = '시스템 기본 마이크';
+  el.micDeviceInput.appendChild(defaultOpt);
+  mics.forEach((d, i) => {
+    const opt = document.createElement('option');
+    opt.value = d.deviceId;
+    opt.textContent = d.label || `마이크 ${i + 1}`;
+    el.micDeviceInput.appendChild(opt);
+  });
+  el.micDeviceInput.value = settings.micDeviceId || '';
+}
+
+// Distinguishes "the app never actually got mic access" from "it got mic
+// access fine, but the browser's built-in speech-recognition backend is
+// still failing" — main.js already auto-approves the in-app permission
+// prompt (see allowMicPermission there), so a NotAllowedError here almost
+// always means the OS-level privacy toggle is what's actually blocking it.
+el.micTestBtn.addEventListener('click', async () => {
+  el.micTestResult.textContent = '확인 중…';
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const track = stream.getAudioTracks()[0];
+    el.micTestResult.textContent =
+      `✅ 마이크 접근 허용됨 (${track ? track.label || '이름 없는 장치' : '장치'}). 권한 문제는 아니에요.`;
+    stream.getTracks().forEach((t) => t.stop());
+    loadMicDevices(); // labels may now be available for the first time
+  } catch (err) {
+    if (err.name === 'NotAllowedError') {
+      el.micTestResult.textContent =
+        '❌ 마이크 접근이 거부됐어요. 이 앱 안에서는 자동으로 허용하도록 되어 있어서, ' +
+        'Windows 설정 → 개인정보 및 보안 → 마이크에서 "마이크 액세스"와 "앱이 마이크에 액세스하도록 허용"이 ' +
+        '켜져 있는지 확인해주세요 (데스크톱 앱 허용 항목 포함).';
+    } else if (err.name === 'NotFoundError') {
+      el.micTestResult.textContent = '❌ 마이크 장치를 찾을 수 없어요. 마이크가 연결/활성화되어 있는지 확인해주세요.';
+    } else {
+      el.micTestResult.textContent = `❌ 마이크 열기 실패: ${err.name} — ${err.message}`;
+    }
+  }
+});
+
 function collectFormSettings() {
   return {
     ...settings,
@@ -686,6 +1010,10 @@ function collectFormSettings() {
     voiceRate: Number(el.voiceRateInput.value) || 1.0,
     voiceVolume: Number(el.voiceVolumeInput.value),
     sttEnabled: el.sttEnabledInput.checked,
+    sttProvider: el.sttProviderInput.value,
+    sttOpenaiApiKey: el.sttOpenaiApiKeyInput.value.trim(),
+    speechGoogleApiKey: el.speechGoogleApiKeyInput.value.trim(),
+    micDeviceId: el.micDeviceInput.value,
     characterScale: Number(el.characterScaleInput.value) || 1.0,
     idleThresholdMinutes: Number(el.idleMinutesInput.value) || 15,
     teacherModeEnabled: el.teacherModeEnabledInput.checked,
@@ -697,11 +1025,26 @@ function collectFormSettings() {
 
 el.settingsBtn.addEventListener('click', () => {
   fillSettingsForm();
+  loadMicDevices();
   el.settingsModal.classList.remove('hidden');
 });
-el.closeSettingsBtn.addEventListener('click', () => {
+function closeSettingsModal() {
   applyCharacterScale(settings.characterScale || 1.0); // discard unsaved size preview
   el.settingsModal.classList.add('hidden');
+}
+el.closeSettingsBtn.addEventListener('click', closeSettingsModal);
+
+// Esc closes whichever toolbar-triggered panel is open — settings/history
+// modal first since either can visually sit on top of the input row.
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  if (!el.settingsModal.classList.contains('hidden')) {
+    closeSettingsModal();
+  } else if (!el.historyModal.classList.contains('hidden')) {
+    el.historyModal.classList.add('hidden');
+  } else if (!el.inputRow.classList.contains('hidden')) {
+    hideInputRow();
+  }
 });
 
 el.saveSettingsBtn.addEventListener('click', async () => {

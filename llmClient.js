@@ -29,17 +29,43 @@ function attachImage(messages, screenshot, buildContent) {
   return [...messages.slice(0, -1), { ...last, content: buildContent(last.content, screenshot) }];
 }
 
+function parsedToResult(parsed, fallbackText) {
+  const emotion = VALID_EMOTIONS.includes(parsed.emotion) ? parsed.emotion : 'calm';
+  return { text: String(parsed.text ?? fallbackText), emotion };
+}
+
 function safeParseModelJson(raw) {
   // Models sometimes wrap JSON in code fences or add stray whitespace — strip defensively.
   const cleaned = raw.replace(/```json|```/g, '').trim();
+
+  // Fast path: the model followed instructions and replied with JSON only.
   try {
-    const parsed = JSON.parse(cleaned);
-    const emotion = VALID_EMOTIONS.includes(parsed.emotion) ? parsed.emotion : 'calm';
-    return { text: String(parsed.text ?? cleaned), emotion };
+    return parsedToResult(JSON.parse(cleaned), cleaned);
   } catch {
-    // Model didn't follow the JSON contract — fall back to showing raw text calmly.
-    return { text: cleaned, emotion: 'calm' };
+    // fall through
   }
+
+  // Some models echo the spoken line first and then append the JSON object
+  // anyway, despite being told to respond with JSON only — pull just the
+  // object out and parse that, instead of showing/reading the raw mix of
+  // sentence + literal braces to the user. If that object turns out to be
+  // missing "text" too (e.g. the model only tacked on {"emotion":"..."}),
+  // fall back to the sentence with the JSON blob stripped out — not the
+  // whole raw string, which would still have the leftover braces in it.
+  const match = cleaned.match(/\{[\s\S]*\}/);
+  if (match) {
+    try {
+      const withoutJson = cleaned.replace(match[0], '').trim();
+      return parsedToResult(JSON.parse(match[0]), withoutJson || cleaned);
+    } catch {
+      // fall through
+    }
+  }
+
+  // Model didn't follow the JSON contract at all — at least strip any
+  // dangling JSON-looking tail so the shown/spoken text stays clean.
+  const withoutJsonTail = cleaned.replace(/\{[\s\S]*\}/, '').trim();
+  return { text: withoutJsonTail || cleaned, emotion: 'calm' };
 }
 
 async function callAnthropic({ settings, systemPrompt, messages, screenshot }) {

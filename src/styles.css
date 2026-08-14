@@ -251,7 +251,10 @@ html, body {
   pointer-events: auto;
   position: absolute;
   inset: 0;
-  background: rgba(6, 7, 16, 0.78);
+  /* No dark backdrop — with a transparent, click-through window, an opaque
+     .modal background would render as a solid gray rectangle floating on
+     the desktop outside the actual dialog card. */
+  background: transparent;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -349,11 +352,6 @@ html, body {
 .modal-card::-webkit-scrollbar-thumb { background: var(--border-soft); border-radius: 6px; }
 
 /* ============ Conversation history ============ */
-
-/* No dark backdrop for this one — with a transparent, click-through window,
-   the .modal background would otherwise show up as a solid gray rectangle
-   floating on the desktop outside the actual dialog card. */
-#historyModal { background: transparent; }
 
 .history-card { width: 94%; max-height: 88%; }
 

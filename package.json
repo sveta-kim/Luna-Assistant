@@ -15,9 +15,11 @@
     "electron-builder": "^26.15.3"
   },
   "dependencies": {
-    "msedge-tts": "^2.0.7",
     "@google-cloud/text-to-speech": "^7.0.0",
-    "google-auth-library": "^11.0.2"
+    "adm-zip": "^0.6.0",
+    "google-auth-library": "^11.0.2",
+    "msedge-tts": "^2.0.7",
+    "vosk-koffi": "^1.1.1"
   },
   "build": {
     "appId": "com.luna.desktop-companion",
@@ -30,17 +32,25 @@
       "preload.js",
       "llmClient.js",
       "ttsClient.js",
+      "sttClient.js",
+      "sttLocalClient.js",
       "persona.default.json",
       "src/**/*",
       "assets/**/*",
       "!node_modules/**/*.md",
       "!node_modules/**/*.map"
     ],
+    "asarUnpack": [
+      "node_modules/vosk-koffi/**",
+      "node_modules/koffi/**"
+    ],
     "win": {
       "target": [
         {
           "target": "nsis",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         }
       ],
       "icon": "build/icon.ico"

@@ -1,8 +1,39 @@
+// ---------- optional: unofficial Google API key for built-in browser STT ----------
+// Chromium's webkitSpeechRecognition backend needs a Google API key baked in
+// at build time; official Chrome has one, generic/unbranded Chromium builds
+// (including Electron's) don't, so it fails with a "network" error. Chromium
+// falls back to reading the GOOGLE_API_KEY env var when nothing's baked in —
+// this is how other unbranded Chromium builds have historically unlocked
+// Google-service integrations. It's undocumented for third-party use and
+// could stop working without notice (or may not even still be wired to the
+// speech backend in current Chromium versions), but if a key is saved in
+// settings, we set the env var on the chance it helps. Must happen before
+// `electron` is required, since Chromium's browser process is already
+// starting up by the time that happens — so this reads settings.json
+// directly via fs rather than through app.getPath('userData').
+(function applyGoogleSpeechApiKeyIfPresent() {
+  try {
+    const fs = require('fs');
+    const path = require('path');
+    const appData = process.env.APPDATA || path.join(require('os').homedir(), 'AppData', 'Roaming');
+    const settingsPath = path.join(appData, 'luna-desktop-companion', 'settings.json');
+    if (!fs.existsSync(settingsPath)) return;
+    const settings = JSON.parse(fs.readFileSync(settingsPath, 'utf-8'));
+    if (settings.speechGoogleApiKey) {
+      process.env.GOOGLE_API_KEY = settings.speechGoogleApiKey;
+    }
+  } catch {
+    // best-effort — worst case, browser STT just keeps failing with its usual network error
+  }
+})();
+
 const { app, BrowserWindow, Tray, Menu, ipcMain, screen, powerMonitor, session, dialog, desktopCapturer } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { chatWithLLM } = require('./llmClient');
 const { synthesizeSpeech, diagnoseAdc } = require('./ttsClient');
+const { transcribeAudio } = require('./sttClient');
+const { transcribePcm: transcribeLocalPcm, ensureModel: ensureLocalSttModel } = require('./sttLocalClient');
 
 const SETTINGS_PATH = path.join(app.getPath('userData'), 'settings.json');
 const DEFAULT_SETTINGS_PATH = path.join(__dirname, 'persona.default.json');
@@ -146,6 +177,31 @@ function createWindow() {
       saveSettings({ ...current, windowX: wx, windowY: wy });
     }, 400);
   });
+
+  // ---- DevTools ----
+  // Default (docked) DevTools would share this window's client area, but our
+  // click-through logic (see mouse:setIgnore below) toggles mouse pass-through
+  // based on hit-testing our own page content — it has no idea a docked
+  // DevTools panel is sitting there, so it keeps making the window click-
+  // through while the cursor is over it, leaving it completely unclickable.
+  // Force it undocked (its own real window) instead, and preventDefault so
+  // the default docked-open accelerator never fires first.
+  win.webContents.on('before-input-event', (event, input) => {
+    const isToggleCombo = (input.control || input.meta) && input.shift && input.key.toLowerCase() === 'i';
+    if (!isToggleCombo && input.key !== 'F12') return;
+    event.preventDefault();
+    if (win.webContents.isDevToolsOpened()) {
+      win.webContents.closeDevTools();
+    } else {
+      win.webContents.openDevTools({ mode: 'undocked' });
+    }
+  });
+
+  // The main window's 'screen-saver' always-on-top level (see above) would
+  // otherwise sit above the undocked DevTools window too, effectively
+  // burying it. Drop to normal level while DevTools is open.
+  win.webContents.on('devtools-opened', () => win.setAlwaysOnTop(false));
+  win.webContents.on('devtools-closed', () => win.setAlwaysOnTop(true, 'screen-saver'));
 }
 
 function createTray() {
@@ -275,6 +331,46 @@ ipcMain.handle('chat:send', async (_evt, { history, isIdleNudge, isTeacherNudge,
       emotion: 'sad',
       error: String(err && err.message ? err.message : err),
     };
+  }
+});
+
+ipcMain.handle('stt:transcribe', async (_evt, { audioBase64, mimeType }) => {
+  const settings = loadSettings();
+  try {
+    const text = await transcribeAudio({ audioBase64, mimeType, settings });
+    return { text };
+  } catch (err) {
+    console.error('STT 호출 실패:', err);
+    return { error: String(err && err.message ? err.message : err) };
+  }
+});
+
+function sendLocalSttProgress(progress) {
+  if (win) win.webContents.send('stt:localModelProgress', progress);
+}
+
+ipcMain.handle('stt:transcribeLocal', async (_evt, { pcmBase64, sampleRate }) => {
+  try {
+    const text = await transcribeLocalPcm({
+      pcmBase64,
+      sampleRate,
+      userDataPath: app.getPath('userData'),
+      onProgress: sendLocalSttProgress,
+    });
+    return { text };
+  } catch (err) {
+    console.error('로컬 STT 실패:', err);
+    return { error: String(err && err.message ? err.message : err) };
+  }
+});
+
+ipcMain.handle('stt:ensureLocalModel', async () => {
+  try {
+    await ensureLocalSttModel(app.getPath('userData'), sendLocalSttProgress);
+    return { ok: true };
+  } catch (err) {
+    console.error('로컬 STT 모델 준비 실패:', err);
+    return { error: String(err && err.message ? err.message : err) };
   }
 });
 

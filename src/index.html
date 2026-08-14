@@ -2,7 +2,7 @@
 <html lang="ko">
 <head>
 <meta charset="UTF-8" />
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; font-src https://fonts.gstatic.com; media-src 'self' data: blob:; connect-src https://api.anthropic.com https://api.openai.com https://openrouter.ai https://api.groq.com https://api.together.xyz https://api.deepseek.com https://api.perplexity.ai https://api.mistral.ai https://generativelanguage.googleapis.com http://localhost:11434 http://127.0.0.1:11434;" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; media-src 'self' data: blob:; connect-src https://api.anthropic.com https://api.openai.com https://openrouter.ai https://api.groq.com https://api.together.xyz https://api.deepseek.com https://api.perplexity.ai https://api.mistral.ai https://generativelanguage.googleapis.com http://localhost:11434 http://127.0.0.1:11434;" />
 <title>Luna</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Quicksand:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" />
 <link rel="stylesheet" href="styles.css" />
@@ -251,6 +251,57 @@
           <input id="sttEnabledInput" type="checkbox" />
           <span>마이크 음성 인식 사용 (인터넷 필요, 환경에 따라 미지원)</span>
         </label>
+
+        <label class="field">
+          <span>음성 인식(STT) 엔진</span>
+          <select id="sttProviderInput">
+            <option value="browser">브라우저 기본 (무료, 환경에 따라 인식 실패가 잦아요)</option>
+            <option value="local">완전 오프라인 로컬 모델 (무료, 첫 사용 시 다운로드 필요, 추천)</option>
+            <option value="openai">OpenAI Whisper API (유료, 클라우드, 마이크 선택 가능)</option>
+          </select>
+        </label>
+
+        <div id="sttBrowserFields" class="field-group hidden">
+          <p class="field-hint">
+            Chromium 내장 음성 인식이 구글 전용 API 키가 없어서 서버 연결에 실패하는 문제를
+            우회해보는 비공식 방법이에요. Google Cloud Console에서 발급받은 일반 API 키를
+            넣고 앱을 완전히 재시작해보세요. 공식 지원 방법이 아니라 안 될 수도 있고, 언제든
+            막힐 수 있어요.
+          </p>
+          <label class="field">
+            <span>구글 API 키 (선택, 비공식 우회 — 앱 재시작 필요)</span>
+            <input id="speechGoogleApiKeyInput" type="password" placeholder="AIza..." />
+          </label>
+        </div>
+
+        <div id="sttLocalFields" class="field-group hidden">
+          <p class="field-hint">
+            완전히 오프라인으로 동작해요 (인터넷/API 키 불필요, 비용 없음). 처음 한 번만
+            한국어 모델(약 85MB)을 내려받아요 — 대화 중에 갑자기 기다리는 게 싫다면
+            미리 받아두세요.
+          </p>
+          <div class="tts-test-row">
+            <button type="button" id="localSttDownloadBtn" class="ghost-btn small-btn">📦 모델 지금 받기</button>
+            <p id="localSttDownloadStatus" class="field-hint"></p>
+          </div>
+        </div>
+
+        <div id="sttOpenaiFields" class="field-group hidden">
+          <label class="field">
+            <span>OpenAI API 키 (비워두면 위 대화용 OpenAI 키를 그대로 써요)</span>
+            <input id="sttOpenaiApiKeyInput" type="password" placeholder="sk-..." />
+          </label>
+        </div>
+
+        <label class="field">
+          <span>마이크 장치 (브라우저 기본에는 적용 안 돼요 — 로컬/Whisper 엔진에서만 특정 마이크를 지정할 수 있어요)</span>
+          <select id="micDeviceInput"></select>
+        </label>
+
+        <div class="tts-test-row">
+          <button type="button" id="micTestBtn" class="ghost-btn small-btn">🎤 마이크 권한 테스트</button>
+          <p id="micTestResult" class="field-hint"></p>
+        </div>
 
         <label class="field">
           <span>루나 크기: <span id="sizeValueLabel">100%</span></span>
