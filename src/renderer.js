@@ -72,7 +72,10 @@ const el = {
   adcDiagnoseResult: document.getElementById('adcDiagnoseResult'),
   googleTtsApiKeyInput: document.getElementById('googleTtsApiKeyInput'),
   googleTtsVoiceInput: document.getElementById('googleTtsVoiceInput'),
-  voiceRateInput: document.getElementById('voiceRateInput'),  sttEnabledInput: document.getElementById('sttEnabledInput'),
+  voiceRateInput: document.getElementById('voiceRateInput'),
+  voiceVolumeInput: document.getElementById('voiceVolumeInput'),
+  voiceVolumeValueLabel: document.getElementById('voiceVolumeValueLabel'),
+  sttEnabledInput: document.getElementById('sttEnabledInput'),
   characterScaleInput: document.getElementById('characterScaleInput'),
   sizeValueLabel: document.getElementById('sizeValueLabel'),
   idleMinutesInput: document.getElementById('idleMinutesInput'),
@@ -326,6 +329,7 @@ function speakWithBrowser(text, { onEnd } = {}) {
   utter.lang = 'ko-KR';
   if (koreanVoice) utter.voice = koreanVoice;
   utter.rate = settings.voiceRate || 1.0;
+  utter.volume = settings.voiceVolume ?? 1.0;
   utter.onstart = () => startTalkingAnimation();
   utter.onend = () => {
     stopTalkingAnimation();
@@ -345,6 +349,7 @@ function playAudioBase64(base64, mimeType, { onError, onPlay, onEnd } = {}) {
     currentAudio = null;
   }
   const audio = new Audio(`data:${mimeType || 'audio/mpeg'};base64,${base64}`);
+  audio.volume = settings.voiceVolume ?? 1.0;
   currentAudio = audio;
   audio.onplay = () => {
     startTalkingAnimation();
@@ -525,6 +530,8 @@ function fillSettingsForm() {
   el.googleServiceAccountPathInput.value = settings.googleServiceAccountKeyPath || '';
   el.googleTtsVoiceInput.value = settings.googleTtsVoice || 'ko-KR-Neural2-A';
   el.voiceRateInput.value = settings.voiceRate || 1.0;
+  el.voiceVolumeInput.value = settings.voiceVolume ?? 1.0;
+  updateVolumeLabel();
   el.sttEnabledInput.checked = settings.sttEnabled !== false;
   el.characterScaleInput.value = settings.characterScale || 1.0;
   updateSizeLabel();
@@ -571,9 +578,23 @@ el.adcDiagnoseBtn.addEventListener('click', async () => {
     (result.quotaProjectId ? ` / 할당량 프로젝트: ${result.quotaProjectId}` : '');
 });
 
+function updateRangeFill(rangeInput) {
+  const min = Number(rangeInput.min) || 0;
+  const max = Number(rangeInput.max) || 100;
+  const percent = ((Number(rangeInput.value) - min) / (max - min)) * 100;
+  rangeInput.style.setProperty('--range-fill', `${percent}%`);
+}
+
 function updateSizeLabel() {
   el.sizeValueLabel.textContent = `${Math.round(Number(el.characterScaleInput.value) * 100)}%`;
+  updateRangeFill(el.characterScaleInput);
 }
+
+function updateVolumeLabel() {
+  el.voiceVolumeValueLabel.textContent = `${Math.round(Number(el.voiceVolumeInput.value) * 100)}%`;
+  updateRangeFill(el.voiceVolumeInput);
+}
+el.voiceVolumeInput.addEventListener('input', updateVolumeLabel);
 
 function applyCharacterScale(scale) {
   document.documentElement.style.setProperty('--char-scale', scale || 1);
@@ -630,6 +651,7 @@ function collectFormSettings() {
     googleServiceAccountKeyPath: el.googleServiceAccountPathInput.value.trim(),
     googleTtsVoice: el.googleTtsVoiceInput.value.trim(),
     voiceRate: Number(el.voiceRateInput.value) || 1.0,
+    voiceVolume: Number(el.voiceVolumeInput.value),
     sttEnabled: el.sttEnabledInput.checked,
     characterScale: Number(el.characterScaleInput.value) || 1.0,
     idleThresholdMinutes: Number(el.idleMinutesInput.value) || 15,

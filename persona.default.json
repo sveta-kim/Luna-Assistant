@@ -16,6 +16,7 @@
   "autoStartOnLogin": false,
   "voiceEnabled": true,
   "voiceRate": 1.0,
+  "voiceVolume": 1.0,
   "sttEnabled": true,
   "ttsProvider": "edge",
   "edgeVoice": "ko-KR-SunHiNeural",

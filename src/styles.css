@@ -292,6 +292,33 @@ html, body {
 .checkbox-field { flex-direction: row; align-items: center; gap: 8px; font-size: 12px; }
 .checkbox-field input { width: auto; }
 
+/* Custom range slider: a filled track (via --range-fill, kept in sync from
+   JS on 'input') makes it visually obvious the value has actually hit 0%/100%,
+   which the bare native thumb-in-a-groove look doesn't make clear at the ends. */
+.field input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 6px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--companion-body) var(--range-fill, 50%),
+    var(--surface-panel) var(--range-fill, 50%)
+  );
+}
+.field input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--companion-body-2);
+  border: 2px solid var(--text-primary);
+  cursor: pointer;
+}
+
 .field-group { display: flex; flex-direction: column; gap: 10px; }
 .field-group.hidden { display: none; }
 .field-hint { margin: 0; font-size: 11px; color: var(--text-muted); line-height: 1.4; }
@@ -322,6 +349,11 @@ html, body {
 .modal-card::-webkit-scrollbar-thumb { background: var(--border-soft); border-radius: 6px; }
 
 /* ============ Conversation history ============ */
+
+/* No dark backdrop for this one — with a transparent, click-through window,
+   the .modal background would otherwise show up as a solid gray rectangle
+   floating on the desktop outside the actual dialog card. */
+#historyModal { background: transparent; }
 
 .history-card { width: 94%; max-height: 88%; }
 
