@@ -263,6 +263,31 @@
         </label>
 
         <label class="field checkbox-field">
+          <input id="teacherModeEnabledInput" type="checkbox" />
+          <span>👩‍🏫 선생님 모드 (화면을 보고 설명해주거나 틀린 부분을 바로잡아줘요)</span>
+        </label>
+
+        <div id="teacherModeGroup" class="field-group hidden">
+          <p class="field-hint">
+            말을 걸 때마다 현재 화면을 캡처해서 함께 전달해요. 화면을 이해하려면 이미지를
+            읽을 수 있는 모델이 필요해요 (Claude, GPT-4o, Gemini 등) — 로컬 Ollama 모델은
+            대부분 지원하지 않아요. 캡처된 화면은 지금 설정된 LLM 제공자에게 전송돼요.
+          </p>
+
+          <label class="field checkbox-field">
+            <input id="teacherModeProactiveInput" type="checkbox" />
+            <span>스스로도 화면을 보고 먼저 말 걸기</span>
+          </label>
+
+          <div id="teacherIntervalGroup" class="field-group hidden">
+            <label class="field">
+              <span>몇 분마다 스스로 코멘트할까요?</span>
+              <input id="teacherModeIntervalInput" type="number" min="1" max="60" />
+            </label>
+          </div>
+        </div>
+
+        <label class="field checkbox-field">
           <input id="autoStartInput" type="checkbox" />
           <span>컴퓨터 켤 때 자동 실행 (설치된 앱에서만 동작해요)</span>
         </label>

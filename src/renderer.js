@@ -79,6 +79,11 @@ const el = {
   characterScaleInput: document.getElementById('characterScaleInput'),
   sizeValueLabel: document.getElementById('sizeValueLabel'),
   idleMinutesInput: document.getElementById('idleMinutesInput'),
+  teacherModeEnabledInput: document.getElementById('teacherModeEnabledInput'),
+  teacherModeGroup: document.getElementById('teacherModeGroup'),
+  teacherModeProactiveInput: document.getElementById('teacherModeProactiveInput'),
+  teacherIntervalGroup: document.getElementById('teacherIntervalGroup'),
+  teacherModeIntervalInput: document.getElementById('teacherModeIntervalInput'),
   autoStartInput: document.getElementById('autoStartInput'),
   saveSettingsBtn: document.getElementById('saveSettingsBtn'),
   closeSettingsBtn: document.getElementById('closeSettingsBtn'),
@@ -483,7 +488,8 @@ async function sendUserMessage(text) {
   history.push({ role: 'user', content: text });
   setMood('thinking');
   showBubble('…');
-  const result = await window.luna.sendChat(history, false);
+  const screenshot = settings.teacherModeEnabled ? await window.luna.captureScreen() : null;
+  const result = await window.luna.sendChat(history, false, { screenshot });
   history.push({ role: 'assistant', content: result.text });
   window.luna.appendHistory([
     { role: 'user', content: text, ts: Date.now() },
@@ -497,6 +503,22 @@ async function sendUserMessage(text) {
 window.luna.onIdleTrigger(async () => {
   setMood('thinking');
   const result = await window.luna.sendChat(history, true);
+  history.push({ role: 'assistant', content: result.text });
+  window.luna.appendHistory([{ role: 'assistant', content: result.text, ts: Date.now() }]);
+  setMood(result.emotion);
+  showBubble(result.text, { autoHideMs: settings.voiceEnabled ? 60000 : undefined });
+  speak(result.text, { onEnd: scheduleBubbleHideAfterSpeech });
+});
+
+// Fired by main.js on an interval while 선생님 모드 + "스스로 말 걸기" are both
+// on. Re-checks the settings here too, in case they were switched off between
+// when main.js scheduled this and now.
+window.luna.onTeacherTrigger(async () => {
+  if (!settings.teacherModeEnabled || !settings.teacherModeProactive) return;
+  const screenshot = await window.luna.captureScreen();
+  if (!screenshot) return; // capture failed — stay quiet rather than comment on nothing
+  setMood('thinking');
+  const result = await window.luna.sendChat(history, false, { isTeacherNudge: true, screenshot });
   history.push({ role: 'assistant', content: result.text });
   window.luna.appendHistory([{ role: 'assistant', content: result.text, ts: Date.now() }]);
   setMood(result.emotion);
@@ -536,11 +558,22 @@ function fillSettingsForm() {
   el.characterScaleInput.value = settings.characterScale || 1.0;
   updateSizeLabel();
   el.idleMinutesInput.value = settings.idleThresholdMinutes || 15;
+  el.teacherModeEnabledInput.checked = settings.teacherModeEnabled === true;
+  el.teacherModeProactiveInput.checked = settings.teacherModeProactive === true;
+  el.teacherModeIntervalInput.value = settings.teacherModeIntervalMinutes || 5;
   el.autoStartInput.checked = settings.autoStartOnLogin === true;
   toggleProviderFields();
   toggleTtsProviderFields();
   toggleGoogleTtsAuthFields();
+  toggleTeacherModeFields();
 }
+
+function toggleTeacherModeFields() {
+  el.teacherModeGroup.classList.toggle('hidden', !el.teacherModeEnabledInput.checked);
+  el.teacherIntervalGroup.classList.toggle('hidden', !el.teacherModeProactiveInput.checked);
+}
+el.teacherModeEnabledInput.addEventListener('change', toggleTeacherModeFields);
+el.teacherModeProactiveInput.addEventListener('change', toggleTeacherModeFields);
 
 function toggleGoogleTtsAuthFields() {
   const isAdc = el.googleTtsAuthModeInput.value === 'adc';
@@ -655,6 +688,9 @@ function collectFormSettings() {
     sttEnabled: el.sttEnabledInput.checked,
     characterScale: Number(el.characterScaleInput.value) || 1.0,
     idleThresholdMinutes: Number(el.idleMinutesInput.value) || 15,
+    teacherModeEnabled: el.teacherModeEnabledInput.checked,
+    teacherModeProactive: el.teacherModeProactiveInput.checked,
+    teacherModeIntervalMinutes: Number(el.teacherModeIntervalInput.value) || 5,
     autoStartOnLogin: el.autoStartInput.checked,
   };
 }

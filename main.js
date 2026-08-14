@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Tray, Menu, ipcMain, screen, powerMonitor, session, dialog } = require('electron');
+const { app, BrowserWindow, Tray, Menu, ipcMain, screen, powerMonitor, session, dialog, desktopCapturer } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { chatWithLLM } = require('./llmClient');
@@ -21,6 +21,8 @@ let tray = null;
 let idleTimer = null;
 let hasSentIdleNudgeSince = false;
 let savePositionTimer = null;
+let teacherTimer = null;
+let lastTeacherNudgeAt = 0;
 
 // ---------- settings persistence ----------
 function loadSettings() {
@@ -183,6 +185,51 @@ function startIdleWatcher() {
   }, 15_000);
 }
 
+// ---------- teacher mode: screen capture ----------
+// Downscale before sending to the LLM — screenshots don't need to be
+// full-resolution for a model to read text/UI off them, and it keeps the
+// base64 payload (and API cost) down.
+const TEACHER_SCREENSHOT_MAX_DIM = 1280;
+
+async function captureScreen() {
+  const primary = screen.getPrimaryDisplay();
+  const scaleFactor = primary.scaleFactor || 1;
+  const trueWidth = Math.round(primary.size.width * scaleFactor);
+  const trueHeight = Math.round(primary.size.height * scaleFactor);
+  const shrink = Math.min(1, TEACHER_SCREENSHOT_MAX_DIM / Math.max(trueWidth, trueHeight));
+
+  const sources = await desktopCapturer.getSources({
+    types: ['screen'],
+    thumbnailSize: { width: Math.round(trueWidth * shrink), height: Math.round(trueHeight * shrink) },
+  });
+  if (sources.length === 0) return null;
+  const source = sources.find((s) => s.display_id === String(primary.id)) || sources[0];
+  if (!source || source.thumbnail.isEmpty()) return null;
+
+  return { base64: source.thumbnail.toJPEG(70).toString('base64'), mimeType: 'image/jpeg' };
+}
+
+// ---------- teacher mode: proactive nudge ----------
+// Mirrors startIdleWatcher's polling shape, but fires the opposite condition:
+// only while the user is actively at the keyboard (idle nudges are for when
+// they've stepped away). Settings are re-read every tick so toggling the
+// feature off in the settings panel takes effect without a restart.
+function startTeacherWatcher() {
+  teacherTimer = setInterval(() => {
+    const settings = loadSettings();
+    if (!settings.teacherModeEnabled || !settings.teacherModeProactive) return;
+
+    const intervalMs = (settings.teacherModeIntervalMinutes || 5) * 60_000;
+    if (Date.now() - lastTeacherNudgeAt < intervalMs) return;
+
+    const idleSec = powerMonitor.getSystemIdleTime();
+    if (idleSec >= 60) return; // nothing to comment on if the user isn't at the screen
+
+    lastTeacherNudgeAt = Date.now();
+    win.webContents.send('teacher:trigger');
+  }, 15_000);
+}
+
 // ---------- IPC ----------
 ipcMain.handle('settings:get', () => loadSettings());
 ipcMain.handle('settings:set', (_evt, next) => saveSettings(next));
@@ -207,10 +254,19 @@ ipcMain.on('window:setPosition', (_evt, { x, y }) => {
   if (win) win.setPosition(Math.round(x), Math.round(y));
 });
 
-ipcMain.handle('chat:send', async (_evt, { history, isIdleNudge }) => {
+ipcMain.handle('screen:capture', async () => {
+  try {
+    return await captureScreen();
+  } catch (err) {
+    console.error('화면 캡처 실패:', err);
+    return null;
+  }
+});
+
+ipcMain.handle('chat:send', async (_evt, { history, isIdleNudge, isTeacherNudge, screenshot }) => {
   const settings = loadSettings();
   try {
-    const result = await chatWithLLM({ settings, history, isIdleNudge });
+    const result = await chatWithLLM({ settings, history, isIdleNudge, isTeacherNudge, screenshot });
     return result; // { text, emotion }
   } catch (err) {
     console.error('LLM 호출 실패:', err);
@@ -268,6 +324,7 @@ app.whenReady().then(() => {
   createWindow();
   createTray();
   startIdleWatcher();
+  startTeacherWatcher();
   applyAutoStart(loadSettings());
 });
 
