@@ -35,6 +35,7 @@ const el = {
   keyboardBtn: document.getElementById('keyboardBtn'),
   settingsBtn: document.getElementById('settingsBtn'),
   settingsModal: document.getElementById('settingsModal'),
+  languageInput: document.getElementById('languageInput'),
   personaInput: document.getElementById('personaInput'),
   providerInput: document.getElementById('providerInput'),
   anthropicFields: document.getElementById('anthropicFields'),
@@ -105,7 +106,7 @@ let settings = null;
 let bubbleTimer = null;
 let recognition = null;
 let isRecording = false;
-let koreanVoice = null;
+let ttsVoice = null;
 
 // ---------------- click-through outside real UI, + manual window dragging ----------------
 // The window itself covers a 300x260 rectangle, but most of it is visually
@@ -227,7 +228,7 @@ el.bubble.addEventListener('click', () => {
 
 function showLiveTranscript(text) {
   hideBubble();
-  el.liveTranscript.textContent = text || '듣고 있어요…';
+  el.liveTranscript.textContent = text || t('live_listening');
   el.liveTranscript.classList.remove('hidden');
 }
 function hideLiveTranscript() {
@@ -263,7 +264,7 @@ el.inputRow.addEventListener('submit', async (e) => {
 
 function formatTimestamp(ts) {
   try {
-    return new Date(ts).toLocaleString('ko-KR', {
+    return new Date(ts).toLocaleString(getLanguageConfig(getLanguage()).dateLocale, {
       month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
     });
   } catch {
@@ -272,7 +273,7 @@ function formatTimestamp(ts) {
 }
 
 async function openHistoryPanel() {
-  el.historyList.innerHTML = '<p class="history-empty">불러오는 중…</p>';
+  el.historyList.innerHTML = `<p class="history-empty">${t('history_loading')}</p>`;
   el.historyModal.classList.remove('hidden');
   const entries = await window.luna.getHistory();
   renderHistory(entries);
@@ -281,7 +282,7 @@ async function openHistoryPanel() {
 function renderHistory(entries) {
   el.historyList.innerHTML = '';
   if (!entries || entries.length === 0) {
-    el.historyList.innerHTML = '<p class="history-empty">아직 대화 이력이 없어요.</p>';
+    el.historyList.innerHTML = `<p class="history-empty">${t('history_empty')}</p>`;
     return;
   }
   for (const entry of entries) {
@@ -310,12 +311,13 @@ el.clearHistoryBtn.addEventListener('click', async () => {
 
 // ---------------- text-to-speech ----------------
 
-function loadKoreanVoice() {
+function loadTtsVoice() {
   const voices = window.speechSynthesis.getVoices();
-  koreanVoice = voices.find((v) => v.lang && v.lang.toLowerCase().startsWith('ko')) || null;
+  const prefix = getLanguageConfig(getLanguage()).speechLocale.split('-')[0].toLowerCase();
+  ttsVoice = voices.find((v) => v.lang && v.lang.toLowerCase().startsWith(prefix)) || null;
 }
-window.speechSynthesis.onvoiceschanged = loadKoreanVoice;
-loadKoreanVoice();
+window.speechSynthesis.onvoiceschanged = loadTtsVoice;
+loadTtsVoice();
 
 function speak(text, { onEnd } = {}) {
   if (!settings.voiceEnabled) return;
@@ -327,7 +329,7 @@ function speak(text, { onEnd } = {}) {
 
   window.luna.synthesizeSpeech(text).then((result) => {
     if (!result || result.error || !result.audioBase64) {
-      console.warn('클라우드 TTS 실패, 브라우저 음성으로 대체:', result && result.error);
+      console.warn('Cloud TTS failed, falling back to browser voice:', result && result.error);
       speakWithBrowser(text, { onEnd });
       return;
     }
@@ -338,8 +340,8 @@ function speak(text, { onEnd } = {}) {
 function speakWithBrowser(text, { onEnd } = {}) {
   window.speechSynthesis.cancel();
   const utter = new SpeechSynthesisUtterance(text);
-  utter.lang = 'ko-KR';
-  if (koreanVoice) utter.voice = koreanVoice;
+  utter.lang = getLanguageConfig(getLanguage()).speechLocale;
+  if (ttsVoice) utter.voice = ttsVoice;
   utter.rate = settings.voiceRate || 1.0;
   utter.volume = settings.voiceVolume ?? 1.0;
   utter.onstart = () => startTalkingAnimation();
@@ -373,13 +375,13 @@ function playAudioBase64(base64, mimeType, { onError, onPlay, onEnd } = {}) {
   };
   audio.onerror = () => {
     stopTalkingAnimation();
-    const detail = audio.error ? `code ${audio.error.code}` : '알 수 없는 오류';
-    console.error('오디오 재생 실패:', detail);
+    const detail = audio.error ? `code ${audio.error.code}` : t('status_tts_unknown_error');
+    console.error('Audio playback failed:', detail);
     if (onError) onError(detail);
     if (onEnd) onEnd();
   };
   audio.play().catch((err) => {
-    console.error('오디오 재생 실패:', err);
+    console.error('Audio playback failed:', err);
     stopTalkingAnimation();
     if (onError) onError(err.message);
     if (onEnd) onEnd();
@@ -429,7 +431,7 @@ function setupRecognition() {
   if (!SpeechRecognitionImpl) return null;
 
   const rec = new SpeechRecognitionImpl();
-  rec.lang = 'ko-KR';
+  rec.lang = getLanguageConfig(getLanguage()).speechLocale;
   rec.continuous = false;
   rec.interimResults = true;
 
@@ -456,14 +458,11 @@ function setupRecognition() {
   rec.onerror = (event) => {
     stopRecordingUI();
     if (event.error === 'not-allowed') {
-      showBubble('마이크 권한이 막혀 있나봐. 시스템 설정에서 허용해줄래?');
+      showBubble(t('msg_mic_not_allowed'));
     } else if (event.error === 'network') {
-      showBubble(
-        '브라우저 내장 음성 인식이 서버에 연결하지 못했어. 이 앱 환경에서 흔한 문제야 — ' +
-        '⚙ 설정에서 STT 엔진을 "OpenAI Whisper API"로 바꿔보거나 텍스트로 말해줄래?'
-      );
+      showBubble(t('msg_stt_network_error'));
     } else {
-      showBubble('음성이 잘 안 들렸어. 다시 말해줄래? (텍스트로도 말할 수 있어)');
+      showBubble(t('msg_stt_generic_error'));
     }
   };
 
@@ -500,7 +499,7 @@ async function startWhisperRecording() {
   isRecording = true;
   el.micBtn.classList.add('recording');
   setMood('listening');
-  showLiveTranscript('듣고 있어요… (다시 누르면 보내기)');
+  showLiveTranscript(t('live_listening_tap_to_send'));
 }
 
 function stopWhisperRecording() {
@@ -529,9 +528,9 @@ async function handleWhisperMicClick() {
     try {
       const blob = await stopWhisperRecording();
       const base64 = await blobToBase64(blob);
-      const result = await window.luna.transcribeAudio(base64, blob.type);
+      const result = await window.luna.transcribeAudio(base64, blob.type, getLanguageConfig(getLanguage()).whisperCode);
       if (result && result.error) {
-        showBubble(`음성 인식 실패: ${result.error}`);
+        showBubble(t('msg_stt_failed', { error: result.error }));
         setMood('sad');
         return;
       }
@@ -539,12 +538,12 @@ async function handleWhisperMicClick() {
       if (text.trim()) {
         sendUserMessage(text.trim());
       } else {
-        showBubble('아무 말도 못 들었어. 다시 말해줄래?');
+        showBubble(t('msg_nothing_heard'));
         setMood('calm');
       }
     } catch (err) {
-      console.error('Whisper STT 실패:', err);
-      showBubble('음성 인식 중 오류가 났어. 다시 시도해줄래?');
+      console.error('Whisper STT failed:', err);
+      showBubble(t('msg_stt_error_generic'));
       setMood('sad');
     }
     return;
@@ -553,8 +552,8 @@ async function handleWhisperMicClick() {
   try {
     await startWhisperRecording();
   } catch (err) {
-    console.error('마이크 열기 실패:', err);
-    showBubble('마이크를 열 수 없어. 장치가 연결되어 있는지, 권한이 허용되어 있는지 확인해줄래?');
+    console.error('Failed to open microphone:', err);
+    showBubble(t('msg_mic_open_failed'));
   }
 }
 
@@ -579,8 +578,8 @@ let localModelDownloading = false;
 window.luna.onLocalSttProgress(({ receivedBytes, totalBytes }) => {
   const mb = (n) => Math.round(n / 1024 / 1024);
   const text = totalBytes
-    ? `한국어 모델 다운로드 중… ${Math.round((receivedBytes / totalBytes) * 100)}% (${mb(receivedBytes)}MB / ${mb(totalBytes)}MB)`
-    : '한국어 모델 다운로드 중…';
+    ? t('model_download_progress', { percent: Math.round((receivedBytes / totalBytes) * 100), received: mb(receivedBytes), total: mb(totalBytes) })
+    : t('model_downloading');
   if (el.localSttDownloadStatus) el.localSttDownloadStatus.textContent = text;
   if (localModelDownloading) showLiveTranscript(text);
 });
@@ -620,7 +619,7 @@ async function startPcmRecording() {
   isRecording = true;
   el.micBtn.classList.add('recording');
   setMood('listening');
-  showLiveTranscript('듣고 있어요… (다시 누르면 보내기)');
+  showLiveTranscript(t('live_listening_tap_to_send'));
 }
 
 function stopPcmRecording() {
@@ -643,7 +642,7 @@ function stopPcmRecording() {
   const bytes = new Uint8Array(merged.buffer);
   for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
   const durationSec = sampleRate ? totalLength / sampleRate : 0;
-  console.log(`[로컬 STT] 캡처된 오디오: ${totalLength} 샘플 @ ${sampleRate}Hz (${durationSec.toFixed(2)}초)`);
+  console.log(`[local STT] captured audio: ${totalLength} samples @ ${sampleRate}Hz (${durationSec.toFixed(2)}s)`);
   return { base64: btoa(binary), sampleRate, durationSec };
 }
 
@@ -655,28 +654,28 @@ async function handleLocalSttMicClick() {
       // Zero (or near-zero) captured samples means the capture pipeline
       // itself never ran — not that speech was too quiet/unclear to
       // recognize. Distinguishing this saves a round trip to the model.
-      showBubble('마이크에서 소리가 전혀 안 잡혔어. 마이크 장치나 권한을 확인해줄래?');
+      showBubble(t('msg_no_sound_captured'));
       setMood('sad');
       return;
     }
     setMood('thinking');
-    showLiveTranscript('처리 중…');
+    showLiveTranscript(t('live_processing'));
     localModelDownloading = true;
     try {
-      const result = await window.luna.transcribeAudioLocal(base64, sampleRate);
+      const result = await window.luna.transcribeAudioLocal(base64, sampleRate, getLanguage());
       const text = (result && result.text) || '';
       if (result && result.error) {
-        showBubble(`로컬 음성 인식 실패: ${result.error}`);
+        showBubble(t('msg_local_stt_failed', { error: result.error }));
         setMood('sad');
       } else if (text.trim()) {
         sendUserMessage(text.trim());
       } else {
-        showBubble('아무 말도 못 들었어. 다시 말해줄래?');
+        showBubble(t('msg_nothing_heard'));
         setMood('calm');
       }
     } catch (err) {
-      console.error('로컬 STT 실패:', err);
-      showBubble('음성 인식 중 오류가 났어. 다시 시도해줄래?');
+      console.error('Local STT failed:', err);
+      showBubble(t('msg_stt_error_generic'));
       setMood('sad');
     } finally {
       localModelDownloading = false;
@@ -687,14 +686,14 @@ async function handleLocalSttMicClick() {
   try {
     await startPcmRecording();
   } catch (err) {
-    console.error('마이크 열기 실패:', err);
-    showBubble('마이크를 열 수 없어. 장치가 연결되어 있는지, 권한이 허용되어 있는지 확인해줄래?');
+    console.error('Failed to open microphone:', err);
+    showBubble(t('msg_mic_open_failed'));
   }
 }
 
 el.micBtn.addEventListener('click', () => {
   if (!settings.sttEnabled) {
-    showBubble('설정에서 음성 인식이 꺼져 있어. ⚙에서 켜줄 수 있어!');
+    showBubble(t('msg_stt_disabled'));
     return;
   }
 
@@ -709,7 +708,7 @@ el.micBtn.addEventListener('click', () => {
 
   if (!recognition) recognition = setupRecognition();
   if (!recognition) {
-    showBubble('이 환경에서는 음성 인식이 지원되지 않아. 텍스트로 말해줄래?');
+    showBubble(t('msg_stt_not_supported'));
     return;
   }
   if (isRecording) {
@@ -770,6 +769,8 @@ window.luna.onTeacherTrigger(async () => {
 // ---------------- settings modal ----------------
 
 function fillSettingsForm() {
+  el.languageInput.value = settings.language || 'ko';
+  updateEdgeVoiceOptions();
   el.personaInput.value = settings.systemPrompt || '';
   el.providerInput.value = settings.provider || 'anthropic';
   el.apiKeyInput.value = settings.anthropicApiKey || '';
@@ -783,7 +784,7 @@ function fillSettingsForm() {
   el.ollamaModelInput.value = settings.ollamaModel || 'llama3.1';
   el.voiceEnabledInput.checked = settings.voiceEnabled !== false;
   el.ttsProviderInput.value = settings.ttsProvider || 'edge';
-  el.edgeVoiceInput.value = settings.edgeVoice || 'ko-KR-SunHiNeural';
+  el.edgeVoiceInput.value = settings.edgeVoice || getLanguageConfig(settings.language || 'ko').edgeVoices.female;
   el.elevenlabsApiKeyInput.value = settings.elevenlabsApiKey || '';
   el.elevenlabsVoiceIdInput.value = settings.elevenlabsVoiceId || '';
   el.openaiTtsApiKeyInput.value = settings.openaiTtsApiKey || '';
@@ -791,7 +792,7 @@ function fillSettingsForm() {
   el.googleTtsApiKeyInput.value = settings.googleTtsApiKey || '';
   el.googleTtsAuthModeInput.value = settings.googleTtsAuthMode || 'apikey';
   el.googleServiceAccountPathInput.value = settings.googleServiceAccountKeyPath || '';
-  el.googleTtsVoiceInput.value = settings.googleTtsVoice || 'ko-KR-Neural2-A';
+  el.googleTtsVoiceInput.value = settings.googleTtsVoice || getLanguageConfig(settings.language || 'ko').googleTts.voice;
   el.voiceRateInput.value = settings.voiceRate || 1.0;
   el.voiceVolumeInput.value = settings.voiceVolume ?? 1.0;
   updateVolumeLabel();
@@ -828,33 +829,71 @@ function toggleGoogleTtsAuthFields() {
 }
 el.googleTtsAuthModeInput.addEventListener('change', toggleGoogleTtsAuthFields);
 
+// Populates the Edge-voice autocomplete list with this language's known
+// voices, since the old hardcoded Korean-only options wouldn't make sense
+// once other languages are selected.
+function updateEdgeVoiceOptions() {
+  const cfg = getLanguageConfig(el.languageInput.value);
+  const datalist = document.getElementById('edgeVoiceOptions');
+  datalist.innerHTML = '';
+  [['female', cfg.edgeVoices.female], ['male', cfg.edgeVoices.male]].forEach(([, voice]) => {
+    const opt = document.createElement('option');
+    opt.value = voice;
+    datalist.appendChild(opt);
+  });
+}
+
+// If the voice/model fields still hold another language's *default* value
+// (meaning the user hasn't customized them), swap in the new language's
+// defaults so switching languages doesn't silently keep speaking/listening
+// in the old one. Leaves anything the user typed themselves alone.
+function isKnownDefault(value, pick) {
+  return Object.values(LANGUAGES).some((cfg) => pick(cfg) === value);
+}
+el.languageInput.addEventListener('change', () => {
+  const lang = el.languageInput.value;
+  const cfg = getLanguageConfig(lang);
+  if (isKnownDefault(el.edgeVoiceInput.value.trim(), (c) => c.edgeVoices.female) ||
+      isKnownDefault(el.edgeVoiceInput.value.trim(), (c) => c.edgeVoices.male)) {
+    el.edgeVoiceInput.value = cfg.edgeVoices.female;
+  }
+  if (isKnownDefault(el.googleTtsVoiceInput.value.trim(), (c) => c.googleTts.voice)) {
+    el.googleTtsVoiceInput.value = cfg.googleTts.voice;
+  }
+  updateEdgeVoiceOptions();
+  setLanguage(lang); // live preview — reverted on close if not saved
+});
+
 el.pickServiceAccountBtn.addEventListener('click', async () => {
   const filePath = await window.luna.pickJsonFile();
   if (filePath) el.googleServiceAccountPathInput.value = filePath;
 });
 
 el.adcDiagnoseBtn.addEventListener('click', async () => {
-  el.adcDiagnoseResult.textContent = '확인 중…';
+  el.adcDiagnoseResult.textContent = t('status_checking');
   const keyPath = el.googleServiceAccountPathInput.value.trim();
   const result = await window.luna.diagnoseAdc(keyPath);
 
   if (!result.ok) {
-    el.adcDiagnoseResult.textContent =
-      `❌ 인증 정보를 못 찾았어요: ${result.error}` +
-      (result.envVar ? ` (GOOGLE_APPLICATION_CREDENTIALS=${result.envVar})` : ' (환경변수도 없음)');
+    el.adcDiagnoseResult.textContent = t('status_adc_not_found', {
+      error: result.error,
+      envVarSuffix: result.envVar ? t('adc_env_var_suffix', { envVar: result.envVar }) : t('adc_no_env_var'),
+    });
     return;
   }
 
   const kind =
     result.credentialType === 'JWT'
-      ? '서비스 계정 키 파일'
+      ? t('adc_type_jwt')
       : result.credentialType === 'UserRefreshClient'
-        ? 'gcloud auth application-default login 사용자 인증'
+        ? t('adc_type_user_refresh')
         : result.credentialType;
 
-  el.adcDiagnoseResult.textContent =
-    `✅ 인증 방식: ${kind} / 프로젝트: ${result.projectId}` +
-    (result.quotaProjectId ? ` / 할당량 프로젝트: ${result.quotaProjectId}` : '');
+  el.adcDiagnoseResult.textContent = t('status_adc_ok', {
+    kind,
+    projectId: result.projectId,
+    quotaSuffix: result.quotaProjectId ? t('adc_quota_suffix', { quotaProjectId: result.quotaProjectId }) : '',
+  });
 });
 
 function updateRangeFill(rangeInput) {
@@ -913,12 +952,12 @@ function toggleSttProviderFields() {
 el.sttProviderInput.addEventListener('change', toggleSttProviderFields);
 
 el.localSttDownloadBtn.addEventListener('click', async () => {
-  el.localSttDownloadStatus.textContent = '확인 중…';
+  el.localSttDownloadStatus.textContent = t('status_checking');
   el.localSttDownloadBtn.disabled = true;
-  const result = await window.luna.ensureLocalSttModel();
+  const result = await window.luna.ensureLocalSttModel(el.languageInput.value);
   el.localSttDownloadBtn.disabled = false;
   el.localSttDownloadStatus.textContent =
-    result && result.error ? `❌ 실패: ${result.error}` : '✅ 준비 완료! 이제 바로 인식할 수 있어요.';
+    result && result.error ? t('status_failed', { error: result.error }) : t('status_local_model_ready');
 });
 
 // Device labels are only populated once a getUserMedia grant has actually
@@ -943,12 +982,12 @@ async function loadMicDevices() {
   el.micDeviceInput.innerHTML = '';
   const defaultOpt = document.createElement('option');
   defaultOpt.value = '';
-  defaultOpt.textContent = '시스템 기본 마이크';
+  defaultOpt.textContent = t('default_mic_device');
   el.micDeviceInput.appendChild(defaultOpt);
   mics.forEach((d, i) => {
     const opt = document.createElement('option');
     opt.value = d.deviceId;
-    opt.textContent = d.label || `마이크 ${i + 1}`;
+    opt.textContent = d.label || t('default_mic_label', { n: i + 1 });
     el.micDeviceInput.appendChild(opt);
   });
   el.micDeviceInput.value = settings.micDeviceId || '';
@@ -960,24 +999,20 @@ async function loadMicDevices() {
 // prompt (see allowMicPermission there), so a NotAllowedError here almost
 // always means the OS-level privacy toggle is what's actually blocking it.
 el.micTestBtn.addEventListener('click', async () => {
-  el.micTestResult.textContent = '확인 중…';
+  el.micTestResult.textContent = t('status_checking');
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     const track = stream.getAudioTracks()[0];
-    el.micTestResult.textContent =
-      `✅ 마이크 접근 허용됨 (${track ? track.label || '이름 없는 장치' : '장치'}). 권한 문제는 아니에요.`;
+    el.micTestResult.textContent = t('status_mic_allowed', { device: track ? track.label || t('unnamed_device') : t('unnamed_device') });
     stream.getTracks().forEach((t) => t.stop());
     loadMicDevices(); // labels may now be available for the first time
   } catch (err) {
     if (err.name === 'NotAllowedError') {
-      el.micTestResult.textContent =
-        '❌ 마이크 접근이 거부됐어요. 이 앱 안에서는 자동으로 허용하도록 되어 있어서, ' +
-        'Windows 설정 → 개인정보 및 보안 → 마이크에서 "마이크 액세스"와 "앱이 마이크에 액세스하도록 허용"이 ' +
-        '켜져 있는지 확인해주세요 (데스크톱 앱 허용 항목 포함).';
+      el.micTestResult.textContent = t('status_mic_denied');
     } else if (err.name === 'NotFoundError') {
-      el.micTestResult.textContent = '❌ 마이크 장치를 찾을 수 없어요. 마이크가 연결/활성화되어 있는지 확인해주세요.';
+      el.micTestResult.textContent = t('status_mic_not_found');
     } else {
-      el.micTestResult.textContent = `❌ 마이크 열기 실패: ${err.name} — ${err.message}`;
+      el.micTestResult.textContent = t('status_mic_open_failed', { name: err.name, message: err.message });
     }
   }
 });
@@ -985,6 +1020,7 @@ el.micTestBtn.addEventListener('click', async () => {
 function collectFormSettings() {
   return {
     ...settings,
+    language: el.languageInput.value,
     systemPrompt: el.personaInput.value.trim(),
     provider: el.providerInput.value,
     anthropicApiKey: el.apiKeyInput.value.trim(),
@@ -1030,6 +1066,7 @@ el.settingsBtn.addEventListener('click', () => {
 });
 function closeSettingsModal() {
   applyCharacterScale(settings.characterScale || 1.0); // discard unsaved size preview
+  setLanguage(settings.language || 'ko'); // discard unsaved language preview
   el.settingsModal.classList.add('hidden');
 }
 el.closeSettingsBtn.addEventListener('click', closeSettingsModal);
@@ -1060,16 +1097,16 @@ el.saveSettingsBtn.addEventListener('click', async () => {
 el.ttsTestBtn.addEventListener('click', async () => {
   const formSettings = collectFormSettings();
   if (!formSettings.voiceEnabled) {
-    el.ttsTestStatus.textContent = '먼저 "루나 목소리로 대답 읽어주기"를 켜주세요.';
+    el.ttsTestStatus.textContent = t('msg_tts_test_enable_first');
     return;
   }
-  el.ttsTestStatus.textContent = '테스트 중…';
+  el.ttsTestStatus.textContent = t('status_testing');
   el.ttsTestBtn.disabled = true;
 
-  const sampleText = '안녕, 나는 루나야. 목소리 테스트 중이야.';
+  const sampleText = t('sample_tts_text');
 
   if (formSettings.ttsProvider === 'browser') {
-    el.ttsTestStatus.textContent = '브라우저 음성으로 재생할게요.';
+    el.ttsTestStatus.textContent = t('status_tts_browser');
     speakWithBrowser(sampleText);
     el.ttsTestBtn.disabled = false;
     return;
@@ -1079,17 +1116,17 @@ el.ttsTestBtn.addEventListener('click', async () => {
   el.ttsTestBtn.disabled = false;
 
   if (!result || result.error) {
-    el.ttsTestStatus.textContent = `❌ 실패: ${result?.error || '알 수 없는 오류'}`;
-    console.error('TTS 테스트 실패 상세:', result?.error);
+    el.ttsTestStatus.textContent = t('status_failed', { error: result?.error || t('status_tts_unknown_error') });
+    console.error('TTS test failed:', result?.error);
     return;
   }
-  el.ttsTestStatus.textContent = '✅ 응답 받음, 재생 시도 중…';
+  el.ttsTestStatus.textContent = t('status_tts_success_playing');
   playAudioBase64(result.audioBase64, result.mimeType, {
     onPlay: () => {
-      el.ttsTestStatus.textContent = '✅ 재생 중 — 소리가 들리나요?';
+      el.ttsTestStatus.textContent = t('status_tts_playing');
     },
     onError: (detail) => {
-      el.ttsTestStatus.textContent = `❌ 소리 데이터는 받았지만 재생 실패: ${detail} (스피커/볼륨/출력 장치를 확인해보세요)`;
+      el.ttsTestStatus.textContent = t('status_tts_play_failed', { detail });
     },
   });
 });
@@ -1108,12 +1145,14 @@ el.character.addEventListener('click', () => {
 
 (async function init() {
   settings = await window.luna.getSettings();
+  setLanguage(settings.language || 'ko');
+  loadTtsVoice(); // voice list may already be available; re-picks for the loaded language
   setMood('calm');
   applyCharacterScale(settings.characterScale || 1.0);
 
   if (!settings.anthropicApiKey && settings.provider === 'anthropic') {
-    showBubble('안녕! 나는 아직 API 키가 없어서 말을 못 해. ⚙에서 설정해줄래?');
+    showBubble(t('msg_welcome_no_key'));
   } else {
-    showBubble('안녕! 나는 루나야. 마이크나 키보드 버튼으로 말 걸어줘.');
+    showBubble(t('msg_welcome'));
   }
 })();

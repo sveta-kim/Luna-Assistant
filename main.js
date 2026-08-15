@@ -334,13 +334,13 @@ ipcMain.handle('chat:send', async (_evt, { history, isIdleNudge, isTeacherNudge,
   }
 });
 
-ipcMain.handle('stt:transcribe', async (_evt, { audioBase64, mimeType }) => {
+ipcMain.handle('stt:transcribe', async (_evt, { audioBase64, mimeType, language }) => {
   const settings = loadSettings();
   try {
-    const text = await transcribeAudio({ audioBase64, mimeType, settings });
+    const text = await transcribeAudio({ audioBase64, mimeType, settings, language: language || settings.language });
     return { text };
   } catch (err) {
-    console.error('STT 호출 실패:', err);
+    console.error('STT call failed:', err);
     return { error: String(err && err.message ? err.message : err) };
   }
 });
@@ -349,27 +349,30 @@ function sendLocalSttProgress(progress) {
   if (win) win.webContents.send('stt:localModelProgress', progress);
 }
 
-ipcMain.handle('stt:transcribeLocal', async (_evt, { pcmBase64, sampleRate }) => {
+ipcMain.handle('stt:transcribeLocal', async (_evt, { pcmBase64, sampleRate, language }) => {
+  const settings = loadSettings();
   try {
     const text = await transcribeLocalPcm({
       pcmBase64,
       sampleRate,
       userDataPath: app.getPath('userData'),
+      language: language || settings.language,
       onProgress: sendLocalSttProgress,
     });
     return { text };
   } catch (err) {
-    console.error('로컬 STT 실패:', err);
+    console.error('Local STT failed:', err);
     return { error: String(err && err.message ? err.message : err) };
   }
 });
 
-ipcMain.handle('stt:ensureLocalModel', async () => {
+ipcMain.handle('stt:ensureLocalModel', async (_evt, language) => {
+  const settings = loadSettings();
   try {
-    await ensureLocalSttModel(app.getPath('userData'), sendLocalSttProgress);
+    await ensureLocalSttModel(app.getPath('userData'), language || settings.language, sendLocalSttProgress);
     return { ok: true };
   } catch (err) {
-    console.error('로컬 STT 모델 준비 실패:', err);
+    console.error('Local STT model prep failed:', err);
     return { error: String(err && err.message ? err.message : err) };
   }
 });

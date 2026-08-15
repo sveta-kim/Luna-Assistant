@@ -4,6 +4,32 @@
 
 const { MsEdgeTTS, OUTPUT_FORMAT } = require('msedge-tts');
 
+// Mirrors LANGUAGES in src/i18n.js (a browser global script, not requireable
+// here) — used as fallbacks when settings.edgeVoice/googleTtsVoice are empty,
+// and to derive Google TTS's required languageCode from the chosen voice.
+const VOICE_DEFAULTS = {
+  ko: { edge: 'ko-KR-SunHiNeural', googleLanguageCode: 'ko-KR', googleVoice: 'ko-KR-Neural2-A' },
+  en: { edge: 'en-US-JennyNeural', googleLanguageCode: 'en-US', googleVoice: 'en-US-Neural2-C' },
+  ja: { edge: 'ja-JP-NanamiNeural', googleLanguageCode: 'ja-JP', googleVoice: 'ja-JP-Neural2-B' },
+  es: { edge: 'es-ES-ElviraNeural', googleLanguageCode: 'es-ES', googleVoice: 'es-ES-Neural2-A' },
+  de: { edge: 'de-DE-KatjaNeural', googleLanguageCode: 'de-DE', googleVoice: 'de-DE-Neural2-A' },
+  ru: { edge: 'ru-RU-SvetlanaNeural', googleLanguageCode: 'ru-RU', googleVoice: 'ru-RU-Wavenet-A' },
+  fr: { edge: 'fr-FR-DeniseNeural', googleLanguageCode: 'fr-FR', googleVoice: 'fr-FR-Neural2-A' },
+};
+
+function voiceDefaultsFor(language) {
+  return VOICE_DEFAULTS[language] || VOICE_DEFAULTS.ko;
+}
+
+// Google TTS voice names always start with their required languageCode
+// (e.g. "es-ES-Neural2-A"), so it can be derived straight from the voice
+// name itself — more reliable than trusting settings.language to still
+// match if the user typed in a custom voice for a different locale.
+function languageCodeFromVoiceName(voiceName, fallbackLanguage) {
+  const match = /^([a-z]{2}-[A-Z]{2})-/.exec(voiceName || '');
+  return match ? match[1] : voiceDefaultsFor(fallbackLanguage).googleLanguageCode;
+}
+
 function escapeForSsml(str) {
   return str
     .replace(/&/g, '&amp;')
@@ -18,7 +44,7 @@ function escapeForSsml(str) {
 // engineered endpoint (via the msedge-tts package), not an official
 // Microsoft API, so it could stop working without notice.
 async function callEdgeTTS({ text, settings }) {
-  const voice = settings.edgeVoice || 'ko-KR-SunHiNeural';
+  const voice = settings.edgeVoice || voiceDefaultsFor(settings.language).edge;
   const tts = new MsEdgeTTS();
   await tts.setMetadata(voice, OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3);
   const { audioStream } = tts.toStream(escapeForSsml(text));
@@ -39,7 +65,7 @@ async function callEdgeTTS({ text, settings }) {
 
 async function callElevenLabs({ text, settings }) {
   if (!settings.elevenlabsApiKey) {
-    throw new Error('ElevenLabs API 키가 없어요. 설정에서 입력해주세요.');
+    throw new Error('No ElevenLabs API key set. Enter one in settings.');
   }
   const voiceId = settings.elevenlabsVoiceId || '21m00Tcm4TlvDq8ikWAM'; // "Rachel" — multilingual default
   const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}`, {
@@ -56,7 +82,7 @@ async function callElevenLabs({ text, settings }) {
   });
   if (!res.ok) {
     const errText = await res.text();
-    throw new Error(`ElevenLabs 오류 (${res.status}): ${errText}`);
+    throw new Error(`ElevenLabs error (${res.status}): ${errText}`);
   }
   const buffer = Buffer.from(await res.arrayBuffer());
   return { audioBase64: buffer.toString('base64'), mimeType: 'audio/mpeg' };
@@ -64,7 +90,7 @@ async function callElevenLabs({ text, settings }) {
 
 async function callOpenAITTS({ text, settings }) {
   if (!settings.openaiTtsApiKey) {
-    throw new Error('OpenAI API 키가 없어요. 설정에서 입력해주세요.');
+    throw new Error('No OpenAI API key set. Enter one in settings.');
   }
   const res = await fetch('https://api.openai.com/v1/audio/speech', {
     method: 'POST',
@@ -81,7 +107,7 @@ async function callOpenAITTS({ text, settings }) {
   });
   if (!res.ok) {
     const errText = await res.text();
-    throw new Error(`OpenAI TTS 오류 (${res.status}): ${errText}`);
+    throw new Error(`OpenAI TTS error (${res.status}): ${errText}`);
   }
   const buffer = Buffer.from(await res.arrayBuffer());
   return { audioBase64: buffer.toString('base64'), mimeType: 'audio/mpeg' };
@@ -111,13 +137,14 @@ async function callGoogleTTSWithAdc({ text, settings }) {
     client = getAdcClient(settings.googleServiceAccountKeyPath || undefined);
   } catch (err) {
     throw new Error(
-      `Google TTS 클라이언트 초기화 실패: ${err.message}. npm install을 다시 실행했는지 확인해주세요.`
+      `Failed to initialize the Google TTS client: ${err.message}. Have you re-run npm install?`
     );
   }
+  const voiceName = settings.googleTtsVoice || voiceDefaultsFor(settings.language).googleVoice;
   try {
     const [response] = await client.synthesizeSpeech({
       input: { text },
-      voice: { languageCode: 'ko-KR', name: settings.googleTtsVoice || 'ko-KR-Neural2-A' },
+      voice: { languageCode: languageCodeFromVoiceName(voiceName, settings.language), name: voiceName },
       audioConfig: { audioEncoding: 'MP3' },
     });
     const buffer = Buffer.isBuffer(response.audioContent)
@@ -126,17 +153,18 @@ async function callGoogleTTSWithAdc({ text, settings }) {
     return { audioBase64: buffer.toString('base64'), mimeType: 'audio/mpeg' };
   } catch (err) {
     throw new Error(
-      `Google TTS(ADC) 오류: ${err.message} — 서비스 계정 키 파일 경로가 맞는지, 또는 ` +
-        `GOOGLE_APPLICATION_CREDENTIALS 환경변수나 gcloud auth application-default login이 ` +
-        `설정되어 있는지 확인해주세요.`
+      `Google TTS (ADC) error: ${err.message} — check that the service account key file path is ` +
+        `correct, or that GOOGLE_APPLICATION_CREDENTIALS or gcloud auth application-default login ` +
+        `is set up.`
     );
   }
 }
 
 async function callGoogleTTSWithApiKey({ text, settings }) {
   if (!settings.googleTtsApiKey) {
-    throw new Error('Google TTS API 키가 없어요. 설정에서 입력해주세요.');
+    throw new Error('No Google TTS API key set. Enter one in settings.');
   }
+  const voiceName = settings.googleTtsVoice || voiceDefaultsFor(settings.language).googleVoice;
   const res = await fetch(
     `https://texttospeech.googleapis.com/v1/text:synthesize?key=${settings.googleTtsApiKey}`,
     {
@@ -145,8 +173,8 @@ async function callGoogleTTSWithApiKey({ text, settings }) {
       body: JSON.stringify({
         input: { text },
         voice: {
-          languageCode: 'ko-KR',
-          name: settings.googleTtsVoice || 'ko-KR-Neural2-A',
+          languageCode: languageCodeFromVoiceName(voiceName, settings.language),
+          name: voiceName,
         },
         audioConfig: { audioEncoding: 'MP3' },
       }),
@@ -154,7 +182,7 @@ async function callGoogleTTSWithApiKey({ text, settings }) {
   );
   if (!res.ok) {
     const errText = await res.text();
-    throw new Error(`Google TTS 오류 (${res.status}): ${errText}`);
+    throw new Error(`Google TTS error (${res.status}): ${errText}`);
   }
   const data = await res.json();
   return { audioBase64: data.audioContent, mimeType: 'audio/mpeg' };
@@ -193,7 +221,7 @@ async function diagnoseAdc({ googleServiceAccountKeyPath }) {
     };
   }
 
-  const projectId = await auth.getProjectId().catch((err) => `(확인 실패: ${err.message})`);
+  const projectId = await auth.getProjectId().catch((err) => `(check failed: ${err.message})`);
   const credentialType = client.constructor.name; // e.g. JWT (service account) / UserRefreshClient (gcloud login)
   const quotaProjectId = client.quotaProjectId || client._cachedProjectId || null;
 

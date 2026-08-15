@@ -1,23 +1,49 @@
 const VALID_EMOTIONS = ['happy', 'calm', 'thinking', 'excited', 'sad', 'sleepy'];
 
-function buildSystemPrompt(persona, hasScreenshot) {
+// English name to drop into the "respond in ..." instruction below — kept
+// separate from src/i18n.js's native-script LANGUAGES.name (used for the UI
+// language picker), since an instruction to an LLM is clearer in English
+// regardless of which language it's asking for.
+const LANGUAGE_NAMES = {
+  ko: 'Korean', en: 'English', ja: 'Japanese', es: 'Spanish', de: 'German', ru: 'Russian', fr: 'French',
+};
+
+// All of the meta-instructions below (format contract, teacher-mode note,
+// idle/teacher nudge prompts) are deliberately written in English regardless
+// of the user's chosen language — they're never shown to the user, and
+// keeping them in one language avoids maintaining seven near-duplicate
+// instruction sets. Only the persona text and the model's actual reply are
+// in the user's language.
+function buildSystemPrompt(persona, hasScreenshot, language) {
+  const languageName = LANGUAGE_NAMES[language] || LANGUAGE_NAMES.ko;
+
   const teacherNote = hasScreenshot
     ? `
 
---- 선생님 모드 ---
-이번 메시지에는 사용자의 현재 화면 스크린샷이 함께 첨부되어 있어. 사용자가 화면 속
-내용에 대한 설명을 요청하면 친절하고 알기 쉽게 설명해주고, 화면에서 눈에 띄는 오타나
-오류, 실수가 있으면 다정하게 바로잡아줘. 화면과 무관한 이야기면 평소처럼 자연스럽게
-답해.`
+--- Teacher mode ---
+A screenshot of the user's current screen is attached to this message. If the
+user asks for an explanation of something on screen, explain it kindly and
+clearly. If there's a noticeable typo, error, or mistake visible, gently
+point it out. If their message has nothing to do with the screen, just
+respond naturally as usual.`
     : '';
 
   return `${persona}${teacherNote}
 
---- 응답 형식 규칙 ---
-반드시 아래 JSON 형식 "하나만" 응답해. 그 외의 텍스트(설명, 마크다운 코드블록 등)는 절대 포함하지 마.
-{"text": "실제로 사용자에게 보여줄 대사", "emotion": "happy|calm|thinking|excited|sad|sleepy 중 하나"}
+--- Response language ---
+Always respond in ${languageName}, regardless of what language the persona
+description above happens to be written in.
 
-emotion은 지금 네 대사의 감정 상태를 가장 잘 나타내는 값으로 골라.`;
+--- Response format rules ---
+Respond with ONLY the following JSON format, nothing else — no explanations, no markdown code fences.
+{"text": "the actual line to show the user, in ${languageName}", "emotion": "one of happy|calm|thinking|excited|sad|sleepy"}
+
+Pick whichever emotion best matches the mood of your line right now. Do not
+put literal curly braces or field names like {emotion} inside the "text"
+value — that placeholder notation is only for this instruction, never for
+your actual reply. Do not use emoji in "text" either — the character's mood
+is already conveyed through "emotion" and the art it picks, so emoji in the
+text would be redundant.`;
 }
 
 // Attaches a screenshot to only the last message (the current turn) so
@@ -29,9 +55,26 @@ function attachImage(messages, screenshot, buildContent) {
   return [...messages.slice(0, -1), { ...last, content: buildContent(last.content, screenshot) }];
 }
 
+// Belt-and-suspenders on top of the system prompt telling the model not to
+// do either of these — prompt compliance isn't 100% reliable, and both have
+// shown up in practice: a stray "{emotion}"-style fragment echoed into the
+// "text" value itself (not just around the outer JSON envelope, which the
+// rest of safeParseModelJson already handles), and emoji despite being told
+// the mood is already conveyed by the "emotion" field.
+function stripStrayArtifacts(text) {
+  return text
+    .replace(/\{[^{}]*\}/g, '')
+    .replace(/\p{Extended_Pictographic}️?/gu, '')
+    // Collapse leftover double-spacing from removed content, but don't touch
+    // single spaces around punctuation — French uses a space before
+    // !/?/:/; as correct typography, not an artifact to clean up.
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
+}
+
 function parsedToResult(parsed, fallbackText) {
   const emotion = VALID_EMOTIONS.includes(parsed.emotion) ? parsed.emotion : 'calm';
-  return { text: String(parsed.text ?? fallbackText), emotion };
+  return { text: stripStrayArtifacts(String(parsed.text ?? fallbackText)), emotion };
 }
 
 function safeParseModelJson(raw) {
@@ -65,16 +108,16 @@ function safeParseModelJson(raw) {
   // Model didn't follow the JSON contract at all — at least strip any
   // dangling JSON-looking tail so the shown/spoken text stays clean.
   const withoutJsonTail = cleaned.replace(/\{[\s\S]*\}/, '').trim();
-  return { text: withoutJsonTail || cleaned, emotion: 'calm' };
+  return { text: stripStrayArtifacts(withoutJsonTail || cleaned), emotion: 'calm' };
 }
 
 async function callAnthropic({ settings, systemPrompt, messages, screenshot }) {
   if (!settings.anthropicApiKey) {
-    throw new Error('Anthropic API 키가 설정되지 않았어요. 설정 패널에서 입력해주세요.');
+    throw new Error('No Anthropic API key set. Enter one in the settings panel.');
   }
   const finalMessages = attachImage(messages, screenshot, (text, s) => [
     { type: 'image', source: { type: 'base64', media_type: s.mimeType, data: s.base64 } },
-    { type: 'text', text: text || '(화면을 보고 편하게 이야기해줘)' },
+    { type: 'text', text: text || '(feel free to comment on what you see on screen)' },
   ]);
   const res = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
@@ -92,7 +135,7 @@ async function callAnthropic({ settings, systemPrompt, messages, screenshot }) {
   });
   if (!res.ok) {
     const errText = await res.text();
-    throw new Error(`Anthropic API 오류 (${res.status}): ${errText}`);
+    throw new Error(`Anthropic API error (${res.status}): ${errText}`);
   }
   const data = await res.json();
   const textBlock = (data.content || []).find((b) => b.type === 'text');
@@ -104,10 +147,10 @@ async function callAnthropic({ settings, systemPrompt, messages, screenshot }) {
 // etc.) — just point openaiBaseUrl at that provider's API root.
 async function callOpenAICompatible({ settings, systemPrompt, messages, screenshot }) {
   if (!settings.openaiApiKey) {
-    throw new Error('API 키가 설정되지 않았어요. 설정 패널에서 입력해주세요.');
+    throw new Error('No API key set. Enter one in the settings panel.');
   }
   const finalMessages = attachImage(messages, screenshot, (text, s) => [
-    { type: 'text', text: text || '(화면을 보고 편하게 이야기해줘)' },
+    { type: 'text', text: text || '(feel free to comment on what you see on screen)' },
     { type: 'image_url', image_url: { url: `data:${s.mimeType};base64,${s.base64}` } },
   ]);
   const baseUrl = (settings.openaiBaseUrl || 'https://api.openai.com/v1').replace(/\/+$/, '');
@@ -124,7 +167,7 @@ async function callOpenAICompatible({ settings, systemPrompt, messages, screensh
   });
   if (!res.ok) {
     const errText = await res.text();
-    throw new Error(`API 오류 (${res.status}): ${errText}`);
+    throw new Error(`API error (${res.status}): ${errText}`);
   }
   const data = await res.json();
   return data.choices?.[0]?.message?.content || '';
@@ -132,7 +175,7 @@ async function callOpenAICompatible({ settings, systemPrompt, messages, screensh
 
 async function callGoogle({ settings, systemPrompt, messages, screenshot }) {
   if (!settings.googleApiKey) {
-    throw new Error('Google API 키가 설정되지 않았어요. 설정 패널에서 입력해주세요.');
+    throw new Error('No Google API key set. Enter one in the settings panel.');
   }
   const model = settings.googleModel || 'gemini-1.5-flash';
   const contents = messages.map((m, idx) => {
@@ -142,7 +185,7 @@ async function callGoogle({ settings, systemPrompt, messages, screenshot }) {
         role,
         parts: [
           { inlineData: { mimeType: screenshot.mimeType, data: screenshot.base64 } },
-          { text: m.content || '(화면을 보고 편하게 이야기해줘)' },
+          { text: m.content || '(feel free to comment on what you see on screen)' },
         ],
       };
     }
@@ -161,7 +204,7 @@ async function callGoogle({ settings, systemPrompt, messages, screenshot }) {
   );
   if (!res.ok) {
     const errText = await res.text();
-    throw new Error(`Google API 오류 (${res.status}): ${errText}`);
+    throw new Error(`Google API error (${res.status}): ${errText}`);
   }
   const data = await res.json();
   const parts = data.candidates?.[0]?.content?.parts || [];
@@ -172,7 +215,7 @@ async function callOllama({ settings, systemPrompt, messages, screenshot }) {
   const baseUrl = settings.ollamaBaseUrl || 'http://localhost:11434';
   const finalMessages = messages.map((m, idx) =>
     idx === messages.length - 1 && screenshot
-      ? { role: m.role, content: m.content || '(화면을 보고 편하게 이야기해줘)', images: [screenshot.base64] }
+      ? { role: m.role, content: m.content || '(feel free to comment on what you see on screen)', images: [screenshot.base64] }
       : m
   );
   const res = await fetch(`${baseUrl}/api/chat`, {
@@ -186,14 +229,14 @@ async function callOllama({ settings, systemPrompt, messages, screenshot }) {
   });
   if (!res.ok) {
     const errText = await res.text();
-    throw new Error(`Ollama 오류 (${res.status}): ${errText}. Ollama가 실행 중인지 확인해주세요.`);
+    throw new Error(`Ollama error (${res.status}): ${errText}. Check that Ollama is running.`);
   }
   const data = await res.json();
   return data.message?.content || '';
 }
 
 async function chatWithLLM({ settings, history, isIdleNudge, isTeacherNudge, screenshot }) {
-  const systemPrompt = buildSystemPrompt(settings.systemPrompt, !!screenshot);
+  const systemPrompt = buildSystemPrompt(settings.systemPrompt, !!screenshot, settings.language);
 
   // Anthropic/Ollama chat APIs both expect alternating user/assistant turns without extra fields.
   const messages = history.map((m) => ({ role: m.role, content: m.content }));
@@ -202,13 +245,13 @@ async function chatWithLLM({ settings, history, isIdleNudge, isTeacherNudge, scr
     messages.push({
       role: 'user',
       content:
-        '[system: 사용자가 한동안 컴퓨터 앞에서 아무 활동도 하지 않고 있어요. 캐릭터로서 자연스럽게 먼저 말을 걸어주세요. 부담스럽지 않게 짧고 다정하게.]',
+        '[system: The user has been away from the computer for a while. As the character, reach out first, naturally. Keep it short, warm, and not intrusive.]',
     });
   } else if (isTeacherNudge) {
     messages.push({
       role: 'user',
       content:
-        '[system: 지금 사용자의 화면을 함께 보고 있어요. 화면에 있는 내용을 자연스럽게 참고해서 짧게 코멘트해주세요. 눈에 띄는 실수나 틀린 부분이 있으면 다정하게 짚어주고, 딱히 없으면 지금 하고 있는 일에 대해 가볍게 반응하거나 응원해주세요. 너무 길게 말하지 마세요.]',
+        '[system: You are currently looking at the user\'s screen together with them. Comment briefly and naturally on what\'s visible. If there\'s a noticeable mistake or error, point it out kindly; otherwise react lightly to what they\'re doing or offer some encouragement. Keep it short.]',
     });
   }
 

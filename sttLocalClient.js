@@ -14,22 +14,36 @@ const path = require('path');
 const fs = require('fs');
 const https = require('https');
 
-const MODEL_URL = 'https://alphacephei.com/vosk/models/vosk-model-small-ko-0.22.zip';
-const MODEL_DIR_NAME = 'vosk-model-small-ko-0.22';
+// Mirrors the `voskModel` entries in src/i18n.js's LANGUAGES table (kept as a
+// separate copy here since that file is a plain browser global script, not
+// something this main-process module can require()).
+const VOSK_MODELS = {
+  ko: { url: 'https://alphacephei.com/vosk/models/vosk-model-small-ko-0.22.zip', dirName: 'vosk-model-small-ko-0.22' },
+  en: { url: 'https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip', dirName: 'vosk-model-small-en-us-0.15' },
+  ja: { url: 'https://alphacephei.com/vosk/models/vosk-model-small-ja-0.22.zip', dirName: 'vosk-model-small-ja-0.22' },
+  es: { url: 'https://alphacephei.com/vosk/models/vosk-model-small-es-0.42.zip', dirName: 'vosk-model-small-es-0.42' },
+  de: { url: 'https://alphacephei.com/vosk/models/vosk-model-small-de-0.15.zip', dirName: 'vosk-model-small-de-0.15' },
+  ru: { url: 'https://alphacephei.com/vosk/models/vosk-model-small-ru-0.22.zip', dirName: 'vosk-model-small-ru-0.22' },
+  fr: { url: 'https://alphacephei.com/vosk/models/vosk-model-small-fr-0.22.zip', dirName: 'vosk-model-small-fr-0.22' },
+};
+
+function getVoskModelConfig(language) {
+  return VOSK_MODELS[language] || VOSK_MODELS.ko;
+}
 
 function getModelsRoot(userDataPath) {
   return path.join(userDataPath, 'stt-models');
 }
 
-function getModelPath(userDataPath) {
-  return path.join(getModelsRoot(userDataPath), MODEL_DIR_NAME);
+function getModelPath(userDataPath, language) {
+  return path.join(getModelsRoot(userDataPath), getVoskModelConfig(language).dirName);
 }
 
 // Vosk model directories always contain a "conf" subfolder — a reasonable
 // signal that a previous download+extract actually completed, rather than
 // just checking the top folder exists (which it would mid-extraction too).
-function isModelReady(userDataPath) {
-  return fs.existsSync(path.join(getModelPath(userDataPath), 'conf'));
+function isModelReady(userDataPath, language) {
+  return fs.existsSync(path.join(getModelPath(userDataPath, language), 'conf'));
 }
 
 function downloadFile(url, destPath, onProgress) {
@@ -40,7 +54,7 @@ function downloadFile(url, destPath, onProgress) {
           if ([301, 302, 307, 308].includes(res.statusCode) && res.headers.location) {
             res.resume();
             if (redirectsLeft <= 0) {
-              reject(new Error('리다이렉트가 너무 많아요.'));
+              reject(new Error('Too many redirects.'));
               return;
             }
             request(res.headers.location, redirectsLeft - 1);
@@ -48,7 +62,7 @@ function downloadFile(url, destPath, onProgress) {
           }
           if (res.statusCode !== 200) {
             res.resume();
-            reject(new Error(`모델 다운로드 실패 (HTTP ${res.statusCode})`));
+            reject(new Error(`Model download failed (HTTP ${res.statusCode})`));
             return;
           }
 
@@ -72,15 +86,16 @@ function downloadFile(url, destPath, onProgress) {
   });
 }
 
-async function ensureModel(userDataPath, onProgress) {
-  if (isModelReady(userDataPath)) return getModelPath(userDataPath);
+async function ensureModel(userDataPath, language, onProgress) {
+  if (isModelReady(userDataPath, language)) return getModelPath(userDataPath, language);
 
+  const modelCfg = getVoskModelConfig(language);
   const modelsRoot = getModelsRoot(userDataPath);
   fs.mkdirSync(modelsRoot, { recursive: true });
-  const zipPath = path.join(modelsRoot, `${MODEL_DIR_NAME}.zip`);
+  const zipPath = path.join(modelsRoot, `${modelCfg.dirName}.zip`);
 
   try {
-    await downloadFile(MODEL_URL, zipPath, onProgress);
+    await downloadFile(modelCfg.url, zipPath, onProgress);
 
     const AdmZip = require('adm-zip');
     new AdmZip(zipPath).extractAllTo(modelsRoot, true);
@@ -88,10 +103,10 @@ async function ensureModel(userDataPath, onProgress) {
     fs.rm(zipPath, { force: true }, () => {});
   }
 
-  if (!isModelReady(userDataPath)) {
-    throw new Error('모델 압축을 풀었지만 예상한 폴더 구조를 찾지 못했어요.');
+  if (!isModelReady(userDataPath, language)) {
+    throw new Error('Extracted the model, but the expected folder structure wasn’t found.');
   }
-  return getModelPath(userDataPath);
+  return getModelPath(userDataPath, language);
 }
 
 // The model is ~85MB — load it once and keep it around rather than
@@ -109,9 +124,9 @@ function getModel(modelPath) {
   return cachedModel;
 }
 
-async function transcribePcm({ pcmBase64, sampleRate, userDataPath, onProgress }) {
+async function transcribePcm({ pcmBase64, sampleRate, userDataPath, language, onProgress }) {
   const { Recognizer } = require('vosk-koffi');
-  const modelPath = await ensureModel(userDataPath, onProgress);
+  const modelPath = await ensureModel(userDataPath, language, onProgress);
   const model = getModel(modelPath);
 
   const rec = new Recognizer({ model, sampleRate: sampleRate || 16000 });

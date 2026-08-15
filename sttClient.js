@@ -7,11 +7,11 @@
 // getUserMedia/MediaRecorder and sends the clip here), which the Web Speech
 // API has no way to do at all.
 
-async function transcribeWithOpenAI({ audioBase64, mimeType, settings }) {
+async function transcribeWithOpenAI({ audioBase64, mimeType, settings, language }) {
   const apiKey = settings.sttOpenaiApiKey || settings.openaiApiKey;
   if (!apiKey) {
     throw new Error(
-      'OpenAI API 키가 없어요. 설정의 STT 섹션에 입력하거나, 대화용으로 이미 입력한 OpenAI 키를 써주세요.'
+      'No OpenAI API key set. Enter one in the STT section of settings, or reuse the OpenAI key already entered for chat.'
     );
   }
   const buffer = Buffer.from(audioBase64, 'base64');
@@ -19,7 +19,7 @@ async function transcribeWithOpenAI({ audioBase64, mimeType, settings }) {
   const form = new FormData();
   form.append('file', blob, 'speech.webm');
   form.append('model', 'whisper-1');
-  form.append('language', 'ko');
+  form.append('language', language || 'ko');
 
   const res = await fetch('https://api.openai.com/v1/audio/transcriptions', {
     method: 'POST',
@@ -28,14 +28,14 @@ async function transcribeWithOpenAI({ audioBase64, mimeType, settings }) {
   });
   if (!res.ok) {
     const errText = await res.text();
-    throw new Error(`Whisper STT 오류 (${res.status}): ${errText}`);
+    throw new Error(`Whisper STT error (${res.status}): ${errText}`);
   }
   const data = await res.json();
   return (data.text || '').trim();
 }
 
-async function transcribeAudio({ audioBase64, mimeType, settings }) {
-  return transcribeWithOpenAI({ audioBase64, mimeType, settings });
+async function transcribeAudio({ audioBase64, mimeType, settings, language }) {
+  return transcribeWithOpenAI({ audioBase64, mimeType, settings, language });
 }
 
 module.exports = { transcribeAudio };
